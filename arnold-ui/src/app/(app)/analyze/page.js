@@ -119,12 +119,88 @@ function AnalyzeContent() {
     setCatalogVersion((version) => version + 1);
   }
 
+  // Settings opens in a new tab; reload the catalog when the user returns after fixing the connection.
+  const executionUnavailable = Boolean(executionError) || (executionOptions && !selectedHarness?.available);
+  useEffect(() => {
+    if (!executionUnavailable) return undefined;
+    const onFocus = () => {
+      if (document.visibilityState !== 'visible') return;
+      setExecutionOptions(null);
+      setExecutionError(null);
+      setCatalogVersion((version) => version + 1);
+    };
+    document.addEventListener('visibilitychange', onFocus);
+    return () => document.removeEventListener('visibilitychange', onFocus);
+  }, [executionUnavailable]);
+
+  const [showStepIssues, setShowStepIssues] = useState(false);
+  const executionPanelRef = useRef(null);
+  // A restored or stale summary step cannot start without a model, so send the user back to fix it.
+  useEffect(() => {
+    if (step < 4 || !executionUnavailable) return;
+    setStep(3);
+    setShowStepIssues(true);
+    window.requestAnimationFrame(() => executionPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  }, [step, executionUnavailable]);
+
   const [personas, setPersonas] = useState(null);
   const [personaError, setPersonaError] = useState(null);
   const [personaQuery, setPersonaQuery] = useState('');
   const [selectedPersonaIds, setSelectedPersonaIds] = useState(() => new Set(
     (searchParams.get('personas') || '').split(',').filter(Boolean).slice(0, 3),
   ));
+
+  // Keeps the in-progress form across reloads (e.g. after fixing the Copilot connection) for this tab only.
+  const draftKey = `arnold:analyze-draft:${initialMergeRequestId || initialGroupId || 'new'}`;
+  const draftRestored = useRef(false);
+  useEffect(() => {
+    if (draftRestored.current) return;
+    draftRestored.current = true;
+    if (initialRunId) return;
+    let draft;
+    try {
+      draft = JSON.parse(window.sessionStorage.getItem(draftKey) || 'null');
+    } catch {
+      draft = null;
+    }
+    if (!draft) return;
+    if (!initialGroupId && draft.scope) setScope(draft.scope);
+    if (!initialGroupId && draft.groupId) setGroupId(draft.groupId);
+    if (Array.isArray(draft.contextLinks)) setContextLinks(draft.contextLinks);
+    if (typeof draft.reviewContext === 'string') setReviewContext(draft.reviewContext);
+    if (typeof draft.rfcInput === 'string') setRfcInput(draft.rfcInput);
+    if (typeof draft.jiraInput === 'string') setJiraInput(draft.jiraInput);
+    setExecution((previous) => ({
+      harness: searchParams.get('harness') || draft.harness || previous.harness,
+      model: searchParams.get('model') || draft.model || previous.model,
+    }));
+    if (Array.isArray(draft.personaIds) && !searchParams.get('personas')) setSelectedPersonaIds(new Set(draft.personaIds.slice(0, 3)));
+    if (draft.reusedRunId) setReusedRunId(draft.reusedRunId);
+    if (Number.isInteger(draft.step) && (initialMergeRequestId || initialGroupId || draft.groupId)) setStep(draft.step);
+  }, [draftKey, initialRunId, initialGroupId, initialMergeRequestId, searchParams]);
+
+  const previousDraftKey = useRef(draftKey);
+  useEffect(() => {
+    if (!draftRestored.current || runId) return;
+    try {
+      if (previousDraftKey.current !== draftKey) window.sessionStorage.removeItem(previousDraftKey.current);
+      previousDraftKey.current = draftKey;
+      window.sessionStorage.setItem(draftKey, JSON.stringify({
+        step, scope, groupId, contextLinks, reviewContext, rfcInput, jiraInput, harness, model,
+        personaIds: [...selectedPersonaIds], reusedRunId,
+      }));
+    } catch {
+      // Storage can be unavailable (private mode, quota); the form still works without persistence.
+    }
+  }, [draftKey, runId, step, scope, groupId, contextLinks, reviewContext, rfcInput, jiraInput, harness, model, selectedPersonaIds, reusedRunId]);
+
+  function clearDraft() {
+    try {
+      window.sessionStorage.removeItem(draftKey);
+    } catch {
+      // Ignore unavailable storage.
+    }
+  }
 
   useEffect(() => {
     if (scope !== 'group') return undefined;
@@ -157,6 +233,8 @@ function AnalyzeContent() {
     return () => controller.abort();
   }, [runId]);
 
+  // Set when resolve() already loaded the MR, so syncing it into the URL does not fetch it again.
+  const resolvedMergeRequestId = useRef(null);
   useEffect(() => {
     if (runId) return undefined;
     const controller = new AbortController();
@@ -170,7 +248,7 @@ function AnalyzeContent() {
   }, [runId]);
 
   useEffect(() => {
-    if (runId || !initialMergeRequestId) return undefined;
+    if (runId || !initialMergeRequestId || resolvedMergeRequestId.current === initialMergeRequestId) return undefined;
     const controller = new AbortController();
     try {
       const reference = parseChangeRequestId(initialMergeRequestId);
@@ -287,6 +365,12 @@ function AnalyzeContent() {
       const nextMergeRequest = await resolveMergeRequest(target, providerForUrl(target), { signal: controller.signal });
       if (controller.signal.aborted) return;
       setMergeRequest(nextMergeRequest);
+      if (nextMergeRequest.id !== initialMergeRequestId) {
+        resolvedMergeRequestId.current = nextMergeRequest.id;
+        const params = new URLSearchParams(searchParams.toString());
+        params.set('mergeRequestId', nextMergeRequest.id);
+        router.replace(`/analyze?${params}`, { scroll: false });
+      }
       setReviewerInput('');
       setReviewerError(null);
       setContextLinks([]);
@@ -300,7 +384,7 @@ function AnalyzeContent() {
       setError(nextError);
       setStatus(nextError.status === 404 ? 'unsynchronized' : 'resolve-error');
     }
-  }, []);
+  }, [initialMergeRequestId, router, searchParams]);
 
   useEffect(() => () => resolveControllerRef.current?.abort(), []);
 
@@ -329,6 +413,7 @@ function AnalyzeContent() {
           reviewPersonaIds: [...selectedPersonaIds],
           execution: { harness, model },
         });
+        clearDraft();
         router.replace(`/history?runId=${encodeURIComponent(run.runId)}`);
         return;
       }
@@ -344,6 +429,7 @@ function AnalyzeContent() {
       setAnalysis(nextAnalysis);
       setRunId(nextAnalysis.runId);
       setStatus(['completed', 'failed'].includes(nextAnalysis.runStatus) ? 'completed' : 'polling');
+      clearDraft();
       router.replace(`/history?runId=${encodeURIComponent(nextAnalysis.runId)}`);
     } catch (nextError) {
       setError(nextError);
@@ -492,11 +578,23 @@ function AnalyzeContent() {
   const maxStep = stepOrder.length;
   const currentStep = Math.min(step, maxStep);
   const stepKey = stepOrder[currentStep - 1];
-  const nextBlocker = currentStep === 1 && !selectedTarget
-    ? (scope === 'group' ? 'Select a group' : 'Fetch a merge request or pull request')
-    : stepKey === 'configure' ? executionIssue : null;
-  const providerName = providerLabel(mergeRequest?.provider);
-  const changeRef = (item) => `${item.provider === 'GITHUB' ? '#' : '!'}${item.changeNumber}`;
+  const stepBlocked = (key) => (key === 'target' && !selectedTarget) || (key === 'configure' && !executionReady);
+  const executionMissing = showStepIssues && !executionReady;
+
+  function goToStep(target) {
+    const destination = Math.max(1, Math.min(maxStep, target));
+    for (let index = currentStep; index < destination; index += 1) {
+      if (stepBlocked(stepOrder[index - 1])) {
+        setStep(index);
+        setShowStepIssues(true);
+        if (stepOrder[index - 1] === 'configure') {
+          window.requestAnimationFrame(() => executionPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+        }
+        return;
+      }
+    }
+    setStep(destination);
+  }
   const visiblePersonas = (personas || []).filter((persona) => {
     const query = personaQuery.trim().toLowerCase();
     return !query || `${persona.name} ${persona.summary}`.toLowerCase().includes(query);
@@ -512,7 +610,7 @@ function AnalyzeContent() {
       <ol className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-2 font-mono text-[11px]">
         {stepOrder.map((key, index) => (
           <li key={key} className="flex items-center gap-2">
-            <button type="button" disabled={index + 1 > currentStep && !selectedTarget} onClick={() => setStep(index + 1)} aria-current={currentStep === index + 1 ? 'step' : undefined} className={`grid h-6 w-6 place-items-center border transition-colors focus-visible:outline focus-visible:outline-accent disabled:cursor-not-allowed ${currentStep === index + 1 ? 'border-fg bg-fg text-surface' : currentStep > index + 1 ? 'border-ok text-ok' : 'border-border text-faint'}`}>{index + 1}</button>
+            <button type="button" disabled={index + 1 > currentStep && !selectedTarget} onClick={() => goToStep(index + 1)} aria-current={currentStep === index + 1 ? 'step' : undefined} className={`grid h-6 w-6 place-items-center border transition-colors focus-visible:outline focus-visible:outline-accent disabled:cursor-not-allowed ${currentStep === index + 1 ? 'border-fg bg-fg text-surface' : currentStep > index + 1 ? 'border-ok text-ok' : 'border-border text-faint'}`}>{index + 1}</button>
             {index + 1 < maxStep ? <span className="h-px w-5 bg-border" aria-hidden="true" /> : null}
           </li>
         ))}
@@ -638,7 +736,7 @@ function AnalyzeContent() {
             </> : null}
               </div>
 
-              <div className="border border-border bg-surface-2 p-4">
+              <div ref={executionPanelRef} className={`border bg-surface-2 p-4 ${executionMissing ? 'border-bad' : 'border-border'}`}>
                 <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-fg"><Cpu className="h-4 w-4 text-accent" aria-hidden="true" />AI execution</h3>
             <div className="flex items-center justify-end">
               <Button variant="ghost" size="sm" onClick={refreshModels} disabled={!executionOptions && !executionError}>Refresh models</Button>
@@ -647,6 +745,7 @@ function AnalyzeContent() {
               <ExecutionPicker className="mt-3" idPrefix="analysis" options={executionOptions} harness={harness} model={model} onChange={setExecution} disabled={status === 'starting'} />
               {harness === 'copilot' && selectedHarness && !selectedHarness.available ? <a className="mt-2 inline-block text-xs text-accent-ink underline" href="/settings">Manage Copilot connection</a> : null}
             </>}
+            {executionMissing ? <p className="mt-3 text-xs font-semibold text-bad" role="alert">{executionOptions && !selectedHarness?.available ? 'This harness is unavailable. Fix the connection or pick another harness to continue.' : 'Select a model to continue.'}</p> : null}
               </div>
 
               {scope === 'single' ? <div className="border border-border bg-surface-2 p-4">
@@ -706,10 +805,7 @@ function AnalyzeContent() {
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Button variant="secondary" onClick={() => setStep((value) => Math.max(1, Math.min(value, maxStep) - 1))} disabled={currentStep === 1}><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back</Button>
-            {stepKey !== 'summary' ? <div className="flex flex-wrap items-center justify-end gap-3">
-              {nextBlocker ? <span id="analysis-next-reason" className="font-mono text-[11px] text-muted" role="status">{nextBlocker}</span> : null}
-              <Button onClick={() => setStep((value) => Math.min(maxStep, value + 1))} disabled={Boolean(nextBlocker)} aria-describedby={nextBlocker ? 'analysis-next-reason' : undefined}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button>
-            </div> : (
+            {stepKey !== 'summary' ? <Button onClick={() => goToStep(currentStep + 1)} disabled={currentStep === 1 && !selectedTarget}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button> : (
               <div className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => router.push('/queue')}>Cancel</Button>
                 <Button size="lg" onClick={start} disabled={!executionReady || !selectedTarget || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>

@@ -34,6 +34,7 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import javax.inject.Named;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 
 import static com.slack.api.model.block.Blocks.actions;
@@ -45,6 +46,9 @@ import static com.slack.api.model.block.composition.BlockCompositions.plainText;
 @Singleton
 @Slf4j
 public class SlackNotificationDeliveryService {
+    // Slack rejects section text above this length (invalid_blocks) and drops the whole message.
+    static final int MAX_SECTION_TEXT_CHARS = 3000;
+    static final String SMART_DIFF_FAILURE = "Story generation failed. Open Arnold for details.";
     private final SlackService slack;
     private final AerospikeUserStore userStore;
     private final AerospikeChangeRequestStore changeRequestStore;
@@ -83,7 +87,10 @@ public class SlackNotificationDeliveryService {
     private List<LayoutBlock> message(final UserNotification notification) {
         final var blocks = new ArrayList<LayoutBlock>();
         blocks.add(header(block -> block.text(plainText(notification.title()))));
-        blocks.add(section(block -> block.text(markdownText(summaryOf(notification)))));
+        final var summary = summaryOf(notification);
+        if (!summary.isBlank()) {
+            blocks.add(section(block -> block.text(markdownText(summary))));
+        }
         if (notification.deepLink() != null && !notification.deepLink().isBlank()) {
             blocks.add(actions(block -> block.elements(List.of(
                     BlockElements.button(button -> button.text(plainText("View in Arnold"))
@@ -94,16 +101,49 @@ public class SlackNotificationDeliveryService {
     }
 
     private String summaryOf(final UserNotification notification) {
-        final var mrId = "smart_diff".equals(notification.aggregateType())
-                ? smartDiffMergeRequestId(notification.aggregateId())
-                : notification.body();
-        final var mr = mrId == null ? null : changeRequestStore.get(mrId).orElse(null);
-        if (mr != null) {
-            return "*" + mr.repositoryPath() + " !"
-                    + mr.number() + "* — " + mr.title();
+        final var body = notification.body() == null ? "" : notification.body().strip();
+        final var lines = new ArrayList<String>();
+        if ("smart_diff".equals(notification.aggregateType())) {
+            mergeRequestLine(smartDiffMergeRequestId(notification.aggregateId()), "").ifPresent(lines::add);
+            // Smart diff bodies carry raw pipeline error output; keep it in Arnold rather than forwarding it to Slack.
+            if (!body.isBlank()) {
+                lines.add(SMART_DIFF_FAILURE);
+            }
+        } else {
+            // Analysis bodies lead with a headline (MR id or group name) followed by detail lines.
+            final var headline = body.lines().findFirst().orElse("");
+            mergeRequestLine(headline, headline).ifPresent(lines::add);
+            body.substring(headline.length()).lines().filter(line -> !line.isBlank())
+                    .map(SlackNotificationDeliveryService::escape).forEach(lines::add);
         }
-        final var body = notification.body() == null ? "" : notification.body();
-        return body.isBlank() ? "" : "*" + body + "*";
+        return truncate(String.join("\n", lines));
+    }
+
+    private Optional<String> mergeRequestLine(final String mrId, final String fallback) {
+        final var mr = mrId == null || mrId.isBlank() ? null : changeRequestStore.get(mrId).orElse(null);
+        if (mr == null) {
+            return fallback.isBlank() ? Optional.empty() : Optional.of("*" + escape(fallback) + "*");
+        }
+        final var label = escape(mr.repositoryPath() + " !" + mr.number());
+        final var link = mr.webUrl() == null || mr.webUrl().isBlank()
+                ? "*" + label + "*" : "*<" + mr.webUrl() + "|" + label + ">*";
+        return Optional.of(mr.title() == null || mr.title().isBlank() ? link : link + " — " + escape(mr.title()));
+    }
+
+    private static String truncate(final String text) {
+        if (text.length() <= MAX_SECTION_TEXT_CHARS) {
+            return text;
+        }
+        var cut = text.substring(0, MAX_SECTION_TEXT_CHARS - 1);
+        final var entityStart = cut.lastIndexOf('&');
+        if (entityStart >= 0 && cut.indexOf(';', entityStart) < 0) {
+            cut = cut.substring(0, entityStart);
+        }
+        return cut + "…";
+    }
+
+    private static String escape(final String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private String smartDiffMergeRequestId(final String smartDiffId) {

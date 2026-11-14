@@ -20,8 +20,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bell, CheckCheck, PanelLeft, RefreshCw } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
 import { repositorySyncSummary } from '@/lib/setup-guide.mjs';
+import { notificationBodyLines } from '@/lib/notification-body.mjs';
 
 const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+
+function NotificationBody({ body }) {
+  const text = notificationBodyLines(body).join('\n');
+  return <span className="mt-0.5 line-clamp-4 whitespace-pre-line text-[12px] leading-5 text-muted" title={text}>{text}</span>;
+}
 
 function timeAgo(timestamp) {
   const seconds = Math.round((timestamp - Date.now()) / 1000);
@@ -260,7 +266,7 @@ export function TopNav({
                     <span className={`mt-1.5 h-2 w-2 rounded-full ${notification.read ? 'bg-border-2' : 'bg-accent'}`} />
                     <span className="min-w-0">
                       <span className="block truncate text-[13px] font-semibold">{notification.title}</span>
-                      {notification.body ? <span className="mt-0.5 block text-[12px] leading-5 text-muted">{notification.body}</span> : null}
+                      {notification.body ? <NotificationBody body={notification.body} /> : null}
                       <span className="mt-1 block font-mono text-[10px] uppercase tracking-[0.04em] text-faint">
                         {timeAgo(notification.createdAt)}
                       </span>

@@ -247,4 +247,31 @@ class AnalysisOrchestratorImplTest {
         assertEquals(null, findings.get(1).personaVersion());
         assertEquals(general, findings.get(2));
     }
+
+    @Test
+    void testNotificationBodySummarizesRunOutcome() {
+        final var finding = new com.phonepe.arnold.models.analysis.AnalysisFindingResponse("f1", "sha", "a.java",
+                null, 1, "body", "posted", null, null, null);
+        final var failedFinding = new com.phonepe.arnold.models.analysis.AnalysisFindingResponse("f2", "sha",
+                "a.java", null, 2, "body", "failed", null, null, null);
+        final var run = new AnalysisRun("run", "gitlab:42:12", List.of("improve", "extra"), "user-1", "completed",
+                Map.of("improve", new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED, null,
+                                List.of(finding, finding, failedFinding)),
+                        "extra", new PersonaReviewResult("run", "extra", PersonaReviewResult.Outcome.FAILED,
+                                "Clio timed out")),
+                null, null, List.of(new com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot("security",
+                "Security", "", 1)), null, 0, 125_000);
+
+        assertEquals("gitlab:42:12\n2 comments posted · 1 comment failed to post\nPersonas: Security\nTook 2m 5s"
+                + "\nReason: Clio timed out", AnalysisOrchestratorImpl.notificationBody(run, 1));
+    }
+
+    @Test
+    void testNotificationBodyCallsOutCleanRun() {
+        final var run = new AnalysisRun("run", "gitlab:42:12", List.of("improve"), "user-1", "completed",
+                Map.of("improve", new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED,
+                        null)), 0, 0);
+
+        assertEquals("gitlab:42:12\nNo issues found", AnalysisOrchestratorImpl.notificationBody(run, 1));
+    }
 }
