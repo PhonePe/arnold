@@ -56,13 +56,17 @@ public class UserServiceImpl implements UserService {
             return toResponse(persistUser(createUser(principal)));
         }
         final var created = createUser(principal);
+        final var stored = existing.get();
+        final var keepName = !NameUtils.isPersonName(principal.getDisplayName())
+                && NameUtils.isPersonName(stored.displayName());
+        final var displayName = keepName ? stored.displayName() : created.displayName();
+        final var username = keepName ? stored.username() : created.username();
         // Self-heal display names recorded before full names were stored.
-        if (!existing.get().email().equals(created.email())
-                || existing.get().displayName() == null || existing.get().displayName().isBlank()
-                || existing.get().displayName().length() < created.displayName().length()) {
-            final var healed = new ArnoldUser(existing.get().id(), created.email(), created.username(),
-                    created.displayName(), existing.get().providerIdentities(), existing.get().roles(),
-                    existing.get().createdAt(), System.currentTimeMillis());
+        if (!stored.email().equals(created.email())
+                || !NameUtils.isPersonName(stored.displayName())
+                || stored.displayName().length() < displayName.length()) {
+            final var healed = new ArnoldUser(stored.id(), created.email(), username,
+                    displayName, stored.providerIdentities(), stored.roles(), stored.createdAt(), System.currentTimeMillis());
             try {
                 userStore.checkAndUpdate(healed, userStore.getWithVersion(existing.get().id()).orElseThrow().version());
                 return toResponse(healed);
@@ -116,8 +120,8 @@ public class UserServiceImpl implements UserService {
         }
         final var now = System.currentTimeMillis();
         final var username = NameUtils.sanitizedName(principal);
-        final var fullName = Strings.isNullOrEmpty(principal.getDisplayName())
-                ? username : principal.getDisplayName().trim();
+        final var fullName = NameUtils.isPersonName(principal.getDisplayName()) ? principal.getDisplayName().trim()
+                : NameUtils.sanitizedName(Strings.isNullOrEmpty(principal.getEmail()) ? principal.getId() : principal.getEmail());
         return new ArnoldUser(principal.getId(), Strings.nullToEmpty(principal.getEmail()), username, fullName,
                 Map.of(), Set.of(), now, now);
     }
@@ -138,7 +142,9 @@ public class UserServiceImpl implements UserService {
                         entry.getValue().username(), entry.getValue().avatarUrl())));
         final var avatarUrl = identities.values().stream().map(ProviderIdentityResponse::avatarUrl)
                 .filter(value -> value != null && !value.isBlank()).findFirst().orElse(null);
-        return new UserResponse(user.id(), user.email(), user.username(), user.displayName(),
+        // Records stored before display-name cleanup are corrected on read until their owner signs in again.
+        final var username = Strings.isNullOrEmpty(user.username()) ? NameUtils.sanitizedName(user.email()) : user.username();
+        return new UserResponse(user.id(), user.email(), username, NameUtils.displayName(user.displayName(), user.email()),
                 avatarUrl, identities, user.roles());
     }
 }

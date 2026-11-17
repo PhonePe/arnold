@@ -32,6 +32,7 @@ import { AnalysisRunDetail } from '@/components/composite/AnalysisRunDetail';
 import { GroupAnalysisDetail } from '@/components/composite/GroupAnalysisDetail';
 import { parseChangeRequestId } from '@/lib/contracts';
 import { analysisHref, reviewHrefFromChangeRequestId } from '@/lib/analysis-navigation.mjs';
+import { useUser } from '@/components/layout/AppLayout';
 
 const terminalStatuses = new Set(['completed', 'failed', 'partial', 'stale']);
 
@@ -85,7 +86,11 @@ function HistoryContent() {
   const [error, setError] = useState(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
-  const [invokerId, setInvokerId] = useState('all');
+  const currentUser = useUser();
+  const [selectedInvokerId, setInvokerId] = useState(null);
+  // Runs opened via a deep link may belong to anyone, so only plain visits default to the current user.
+  const [openedViaLink] = useState(() => Boolean(selectedRunId || selectedChangeRequestId));
+  const invokerId = selectedInvokerId ?? (openedViaLink ? 'all' : currentUser?.id ?? 'all');
   const [users, setUsers] = useState(null);
   const [invokerOpen, setInvokerOpen] = useState(false);
   const [invokerQuery, setInvokerQuery] = useState('');

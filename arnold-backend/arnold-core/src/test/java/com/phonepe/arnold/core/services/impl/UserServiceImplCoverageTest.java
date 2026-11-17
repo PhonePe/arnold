@@ -82,6 +82,41 @@ class UserServiceImplCoverageTest {
     }
 
     @Test
+    void testGetOrCreateCurrentUser_shouldDeriveNameFromEmail_whenNameIsPhoneOrEmail() {
+        when(store.get("u1")).thenReturn(Optional.empty());
+
+        for (final var name : List.of("9999999999", "jane.doe@example.com")) {
+            final var response = service.getOrCreateCurrentUser(human(name));
+
+            assertEquals("Jane Doe", response.displayName());
+            assertEquals("Jane Doe", response.username());
+        }
+    }
+
+    @Test
+    void testGetOrCreateCurrentUser_shouldHealDisplayName_whenStoredNameIsEmail() {
+        final var stored = user("jane.doe@example.com", "jane.doe@example.com", Map.of());
+        when(store.get("u1")).thenReturn(Optional.of(stored));
+        when(store.getWithVersion("u1")).thenReturn(Optional.of(Versioned.of(stored, 3L)));
+
+        final var response = service.getOrCreateCurrentUser(human("jane.doe@example.com"));
+
+        assertEquals("Jane Doe", response.displayName());
+        verify(store).checkAndUpdate(any(ArnoldUser.class), org.mockito.ArgumentMatchers.eq(3L));
+    }
+
+    @Test
+    void testGetOrCreateCurrentUser_shouldKeepStoredPersonName_whenPrincipalNameUnusable() {
+        final var stored = user("jane.doe@example.com", "Jane Q. Doe", Map.of());
+        when(store.get("u1")).thenReturn(Optional.of(stored));
+
+        final var response = service.getOrCreateCurrentUser(human("9999999999"));
+
+        assertEquals("Jane Q. Doe", response.displayName());
+        verify(store, never()).checkAndUpdate(any(), anyLong());
+    }
+
+    @Test
     void testGetOrCreateCurrentUser_shouldReadBackExisting_whenCreateRaces() {
         final var stored = user("jane.doe@example.com", "Jane Doe", Map.of());
         when(store.get("u1")).thenReturn(Optional.empty()).thenReturn(Optional.of(stored));
@@ -158,18 +193,31 @@ class UserServiceImplCoverageTest {
     }
 
     @Test
-    void testList_shouldSortByDisplayNameIgnoringCaseWithNullsFirstAndMapIdentities() {
+    void testList_shouldSortByDisplayNameIgnoringCaseAndMapIdentities() {
         final var identity = Map.of(VersionControlProviderType.GITLAB, new ProviderIdentity("10", "jd", "http://a"));
-        when(store.list()).thenReturn(List.of(user("a", "bob", Map.of()), user("b", null, identity),
+        when(store.list()).thenReturn(List.of(user("a", "bob", Map.of()), user("9@x", null, identity),
                 user("c", "Alice", Map.of())));
 
         final var result = service.list();
 
-        assertNull(result.get(0).displayName());
+        assertEquals("", result.get(0).displayName());
         assertEquals("http://a", result.get(0).avatarUrl());
         assertEquals("Alice", result.get(1).displayName());
         assertEquals("bob", result.get(2).displayName());
         assertNull(result.get(2).avatarUrl());
+    }
+
+    @Test
+    void testList_shouldCorrectStoredPhoneAndEmailNames() {
+        when(store.list()).thenReturn(List.of(
+                new ArnoldUser("u1", "jane.doe@example.com", "", "9999999999", Map.of(), Set.of(), 1L, 1L),
+                new ArnoldUser("u2", "john.roe@example.com", "John Roe", "john.roe@example.com", Map.of(), Set.of(), 1L, 1L)));
+
+        final var result = service.list();
+
+        assertEquals("Jane Doe", result.get(0).displayName());
+        assertEquals("Jane Doe", result.get(0).username());
+        assertEquals("John Roe", result.get(1).displayName());
     }
 
     @Test
