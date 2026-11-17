@@ -32,6 +32,7 @@ import { AnalysisRunDetail } from '@/components/composite/AnalysisRunDetail';
 import { GroupAnalysisDetail } from '@/components/composite/GroupAnalysisDetail';
 import { parseChangeRequestId } from '@/lib/contracts';
 import { analysisHref, reviewHrefFromChangeRequestId } from '@/lib/analysis-navigation.mjs';
+import { loadRunPages } from '@/lib/run-history.mjs';
 import { useUser } from '@/components/layout/AppLayout';
 
 const terminalStatuses = new Set(['completed', 'failed', 'partial', 'stale']);
@@ -64,16 +65,9 @@ function runSearchText(run) {
 }
 
 const PAGE_SIZE = 50;
-// ponytail: hard cap per endpoint for the merged list; raise or add server-side search when hit.
+// ponytail: hard cap per endpoint for the initial load; raise or add server-side search when hit.
 const MAX_PAGES = 10;
-
-async function fetchRunPage({ before } = {}) {
-  const [singleRuns, groupRuns] = await Promise.all([
-    fetchAnalyses({ before, limit: PAGE_SIZE }),
-    fetchGroupAnalyses({ before, limit: PAGE_SIZE }),
-  ]);
-  return [...singleRuns, ...groupRuns].sort((a, b) => b.createdAt - a.createdAt);
-}
+const RUN_SOURCES = [fetchAnalyses, fetchGroupAnalyses];
 
 function HistoryContent() {
   const router = useRouter();
@@ -82,6 +76,7 @@ function HistoryContent() {
   const selectedChangeRequestId = searchParams.get('changeRequestId');
   const [runs, setRuns] = useState(null);
   const [hasMore, setHasMore] = useState(false);
+  const [cursors, setCursors] = useState(undefined);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const [query, setQuery] = useState('');
@@ -126,19 +121,13 @@ function HistoryContent() {
     let timer;
     (async () => {
       try {
-        const merged = [];
-        var before = null;
-        for (let page = 0; page < MAX_PAGES; page++) {
-          const batch = await fetchRunPage(before === null ? {} : { before });
-          merged.push(...batch);
-          if (batch.length < 2 * PAGE_SIZE) break;
-          before = Math.min(...batch.map((run) => run.createdAt));
-        }
+        const result = await loadRunPages(RUN_SOURCES, undefined, { pageSize: PAGE_SIZE, maxPages: MAX_PAGES });
         if (controller.signal.aborted) return;
-        setRuns(merged);
-        setHasMore(merged.length >= 2 * PAGE_SIZE * MAX_PAGES || merged.length > 0 && merged.length % (2 * PAGE_SIZE) === 0);
+        setRuns(result.runs);
+        setCursors(result.cursors);
+        setHasMore(result.hasMore);
         setError(null);
-        if (merged.some((run) => !terminalStatuses.has(run.runStatus))) {
+        if (result.runs.some((run) => !terminalStatuses.has(run.runStatus))) {
           timer = window.setTimeout(() => setRefreshToken((value) => value + 1), 4000);
         }
       } catch (nextError) {
@@ -155,10 +144,10 @@ function HistoryContent() {
     if (!runs?.length || loadingMore) return;
     setLoadingMore(true);
     try {
-      const before = Math.min(...runs.map((run) => run.createdAt));
-      const batch = await fetchRunPage({ before });
-      setRuns((current) => [...current, ...batch]);
-      setHasMore(batch.length >= 2 * PAGE_SIZE);
+      const result = await loadRunPages(RUN_SOURCES, cursors, { pageSize: PAGE_SIZE });
+      setRuns((current) => [...current, ...result.runs].sort((a, b) => b.createdAt - a.createdAt));
+      setCursors(result.cursors);
+      setHasMore(result.hasMore);
     } catch {
       setHasMore(false);
     } finally {
