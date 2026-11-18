@@ -43,11 +43,16 @@ public enum ArnoldErrorCode {
     WRONG_INPUT_ERROR(3000, "Invalid Input", Response.Status.BAD_REQUEST),
     CONFLICT_ERROR(3001, "Concurrent update conflict", Response.Status.CONFLICT),
     INVALID_USER_FOR_CREATION(3002, "Concurrent update conflict", Response.Status.BAD_REQUEST),
+    ANALYSIS_IN_PROGRESS(3004, "An analysis is already running. Wait for it to finish before starting another.",
+            Response.Status.CONFLICT),
+    ANALYSIS_NOT_ALLOWED(3005, Messages.REASON, Response.Status.CONFLICT),
 
     /* 4xxx for client errors */
     CLIENT_FAILURE(4000, "Failed to call client", Response.Status.INTERNAL_SERVER_ERROR),
     GITLAB_PIPELINE_FAILURE(4001, "Failed to call client", Response.Status.INTERNAL_SERVER_ERROR),
     ANALYTICS_DISABLED(4002, "Analytics storage (Elasticsearch) is not enabled", Response.Status.SERVICE_UNAVAILABLE),
+    ANALYSIS_DISPATCH_FAILED(4003, "Could not start the analysis runner job. Try again or contact your administrator.",
+            Response.Status.BAD_GATEWAY),
 
     /* 5xxx for start-up errors */
     INIT_ERROR(5000, "Unable to initialize", Response.Status.INTERNAL_SERVER_ERROR),
@@ -56,4 +61,8 @@ public enum ArnoldErrorCode {
     private final int code;
     private final String message;
     private final Response.Status httpStatusCode;
+
+    private static final class Messages {
+        private static final String REASON = "${reason}";
+    }
 }

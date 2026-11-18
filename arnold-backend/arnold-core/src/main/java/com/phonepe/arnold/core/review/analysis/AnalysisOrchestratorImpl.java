@@ -109,7 +109,10 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
             updateDispatch(run.id(), pipelineId, null);
         } catch (RuntimeException error) {
             updateDispatch(run.id(), null, "Could not start the Improve runner job");
-            throw error;
+            if (error instanceof ArnoldError) {
+                throw error;
+            }
+            throw ArnoldError.raise(ArnoldErrorCode.ANALYSIS_DISPATCH_FAILED).cause(error).build();
         }
         return run.id();
     }

@@ -799,7 +799,7 @@ function AnalyzeContent() {
                 <div className="flex items-center justify-between gap-4 py-3"><dt className="font-mono text-xs text-muted">Status</dt><dd><Badge variant={selectedTarget ? 'success' : 'warning'}>{selectedTarget ? 'Ready' : 'Select scope'}</Badge></dd></div>
               </dl>
               <p className="mt-4 font-mono text-[10px] leading-4 text-muted">{scope === 'group' ? 'All member reviews and the combined review finish before findings are posted to each merge request or pull request.' : `Improve starts immediately and posts progress and suggestions directly on the ${providerName} ${mergeRequest?.provider === 'GITHUB' ? 'pull request' : 'merge request'}.`}</p>
-              {status === 'start-error' ? <ErrorState className="mt-4" title="Could not start analysis" error={error} /> : null}
+              {status === 'start-error' ? <ErrorState className="mt-4" title="Could not start analysis" error={startErrorMessage(error)} action={runningRunId(error) ? <a className="mt-3 inline-block text-sm text-accent-ink hover:underline" href={`/history?runId=${encodeURIComponent(runningRunId(error))}`}>View running analysis</a> : null} /> : null}
             </section>
           ) : null}
 
@@ -815,6 +815,19 @@ function AnalyzeContent() {
       </div>
     </div>
   );
+}
+
+const RUN_ID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+function runningRunId(error) {
+  return error?.details?.details?.runId ?? (Number(error?.errorCode) === 3004 ? error.message?.match(RUN_ID_PATTERN)?.[0] : null);
+}
+
+function startErrorMessage(error) {
+  if (error?.status >= 500 && (!error.message || error.message === 'Internal Server Error')) {
+    return { message: 'Arnold hit an unexpected error while starting the analysis. Please try again; if it keeps failing, contact the Arnold team.' };
+  }
+  return error;
 }
 
 export default function AnalyzePage() {
