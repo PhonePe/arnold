@@ -63,6 +63,8 @@ class HousekeepingServiceImplTest {
     @Mock
     private ESStorageManager esStorageManager;
 
+    @Mock
+
     private HousekeepingServiceImpl service;
 
     @BeforeEach

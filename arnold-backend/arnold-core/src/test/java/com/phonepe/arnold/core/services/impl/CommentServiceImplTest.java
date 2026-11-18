@@ -25,7 +25,9 @@ import com.phonepe.arnold.core.provider.VersionControlProvider;
 import com.phonepe.arnold.core.provider.VersionControlProviders;
 import com.phonepe.arnold.core.services.ReviewFeedbackService;
 import com.phonepe.arnold.core.services.VersionControlSyncService;
+import com.phonepe.arnold.core.model.review.CommentAssessmentRecord;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
+import com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeCommentStore;
 import com.phonepe.arnold.models.comment.CommentResponse;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument;
@@ -49,12 +51,14 @@ class CommentServiceImplTest {
     private final VersionControlSyncService syncService = mock(VersionControlSyncService.class);
     private final ReviewFeedbackService reviewFeedbackService = mock(ReviewFeedbackService.class);
     private final AerospikeAnalysisRunStore analysisRunStore = mock(AerospikeAnalysisRunStore.class);
+    private final AerospikeCommentAssessmentStore assessmentStore = mock(AerospikeCommentAssessmentStore.class);
     private CommentServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new CommentServiceImpl(commentStore, providers, syncService, reviewFeedbackService,
-                analysisRunStore, new com.phonepe.arnold.core.ArnoldCoreConfiguration());
+                analysisRunStore, new com.phonepe.arnold.core.ArnoldCoreConfiguration(),
+                assessmentStore);
         when(providers.get(VersionControlProviderType.GITLAB)).thenReturn(provider);
         when(commentStore.list()).thenReturn(List.of());
         when(provider.listDrafts(10L, 12L, "user-1")).thenReturn(List.of());
@@ -72,6 +76,23 @@ class CommentServiceImplTest {
         assertEquals(AcceptanceStatus.APPLIED, result.get(0).acceptanceStatus());
         assertEquals("a".repeat(40), result.get(0).assessedSha());
         assertEquals("The requested guard is present.", result.get(0).assessmentReasoning());
+    }
+
+    @Test
+    void testList_shouldPreferNewerSmartDiffAssessment_overReviewFeedback() {
+        when(provider.listDiscussions(10L, 12L, "user-1")).thenReturn(List.of(comment()));
+        when(reviewFeedbackService.feedbackByNote(10L, 12L, List.of(7L))).thenReturn(Map.of(7L,
+                ReviewFeedbackDocument.builder().noteId(7L).acceptanceStatus(AcceptanceStatus.IGNORED)
+                        .reasoning("Old").ingestedAt(100L).build()));
+        final var key = CommentAssessmentRecord.key(10L, 12L, 7L);
+        when(assessmentStore.get(List.of(key))).thenReturn(Map.of(key, new CommentAssessmentRecord(key, 10L, 12L,
+                7L, "d-1", AcceptanceStatus.APPLIED, 0.9, "Fixed", false, "b".repeat(40), 200L)));
+
+        final var result = service.list(VersionControlProviderType.GITLAB, 10L, 12L, "user-1");
+
+        assertEquals(AcceptanceStatus.APPLIED, result.get(0).acceptanceStatus());
+        assertEquals("b".repeat(40), result.get(0).assessedSha());
+        assertEquals("Fixed", result.get(0).assessmentReasoning());
     }
 
     @Test

@@ -64,7 +64,8 @@ class CommentServiceImplCoverageTest {
     @BeforeEach
     void setUp() {
         service = new CommentServiceImpl(commentStore, providers, syncService, feedbackService, runStore,
-                new com.phonepe.arnold.core.ArnoldCoreConfiguration());
+                new com.phonepe.arnold.core.ArnoldCoreConfiguration(),
+                org.mockito.Mockito.mock(com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore.class));
         when(providers.get(VersionControlProviderType.GITLAB)).thenReturn(provider);
         when(commentStore.list()).thenReturn(List.of());
     }

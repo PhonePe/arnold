@@ -32,14 +32,11 @@ import com.phonepe.columbus.storage.models.result.SearchResult;
 import com.phonepe.arnold.core.elastic.ESStorageManager;
 import com.phonepe.arnold.core.elastic.SearchIndexReferences;
 import com.phonepe.arnold.core.exception.ArnoldError;
-import com.phonepe.arnold.models.es.CommentDocument;
-import com.phonepe.arnold.models.es.MergeRequestDocument;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,11 +52,11 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 class ReviewFeedbackMetricsServiceTest {
-    private static final long MONDAY = 1_767_571_200_000L; // 2026-01-05T00:00:00Z
+    private static final long MONDAY = 1_767_551_400_000L; // 2026-01-05T00:00:00+05:30
     private ESStorageManager storageManager;
     private ReviewFeedbackMetricsService service;
 
@@ -71,7 +68,7 @@ class ReviewFeedbackMetricsServiceTest {
     }
 
     @Test
-    void testMetrics_shouldSplitByOriginAndComputeAcceptance() {
+    void testMetrics_shouldSplitByOriginAndReviewerWithStatusCounts() {
         final var arnold = bucket(10, Map.of(
                 "acceptance", terms("acceptance", Map.of("applied", 5L, "partially_applied", 1L,
                         "ignored", 2L, "not_applicable", 2L)),
@@ -87,26 +84,30 @@ class ReviewFeedbackMetricsServiceTest {
         origins.put("workflow", bucket(3, Map.of("acceptance", terms("acceptance", Map.of("ignored", 3L)))));
         origins.put("persona", bucket(4, Map.of("acceptance", terms("acceptance", Map.of("applied", 3L,
                 "ignored", 1L)))));
+        origins.put("ai", bucket(8, Map.of("acceptance", terms("acceptance", Map.of("applied", 8L)))));
+        origins.put("human", bucket(5, Map.of()));
         stub(origins);
 
         final var response = service.metrics(MONDAY, MONDAY + 14 * ReviewFeedbackMetricsService.DAY_MS, Map.of());
 
         assertEquals(10, response.arnold().total());
-        assertEquals(6, response.arnold().accepted());
-        assertEquals(8, response.arnold().actionable());
-        assertEquals(75.0, response.arnold().acceptanceRate());
+        assertEquals(Map.of("applied", 5L, "partially_applied", 1L, "ignored", 2L, "not_applicable", 2L),
+                response.arnold().acceptance());
         assertEquals(0.8, response.arnold().score().average());
         assertEquals(Map.of("with_suggestion", 4L, "without_suggestion", 6L), response.arnold().suggestion());
         assertEquals(Map.of("gpt", 10L), response.arnold().model());
         assertEquals(2, response.arnold().weekly().size());
         assertEquals("2026-01-05", response.arnold().weekly().get(0).weekStart());
-        assertEquals(50.0, response.arnold().weekly().get(0).acceptanceRate());
-        assertEquals(0.0, response.arnold().weekly().get(1).acceptanceRate());
+        assertEquals(Map.of("applied", 2L), response.arnold().weekly().get(0).acceptance());
+        assertEquals(6, response.arnold().weekly().get(1).total());
+        assertEquals(Map.of(), response.arnold().weekly().get(1).acceptance());
         assertEquals(3, response.workflow().total());
-        assertEquals(0.0, response.workflow().acceptanceRate());
         assertNull(response.workflow().score().average());
-        assertEquals(75.0, response.personaSplit().persona().acceptanceRate());
+        assertEquals(Map.of("applied", 3L, "ignored", 1L), response.personaSplit().persona().acceptance());
         assertEquals(0, response.personaSplit().general().total());
+        assertEquals("arnold-bot", response.authorship().aiAuthor());
+        assertEquals(Map.of("applied", 8L), response.authorship().ai().acceptance());
+        assertEquals(5, response.authorship().human().total());
     }
 
     @Test
@@ -122,20 +123,15 @@ class ReviewFeedbackMetricsServiceTest {
         verify(storageManager).search(eq("CORE_REVIEWS"), query.capture(), any(), anyList(), captor.capture(), eq(0),
                 eq(0));
         final var clauses = ((BoolQuery) query.getValue()).getFilterClauses();
-        assertEquals(6, clauses.size());
-        assertTrue(clauses.stream().anyMatch(clause -> clause instanceof com.phonepe.columbus.search.query.term.TermsQuery terms
-                && "mrId".equals(terms.getField())));
+        assertEquals(5, clauses.size());
+        assertTrue(clauses.stream().noneMatch(TermsQuery.class::isInstance));
         assertTrue(clauses.contains(TermQuery.builder().field("acceptanceStatus.keyword").value("applied").build()));
         assertTrue(clauses.contains(TermQuery.builder().field("hasSuggestion").value(true).build()));
         assertTrue(clauses.stream().anyMatch(clause -> clause instanceof RangeQuery range
                 && "noteCreatedAt".equals(range.getField())));
-        final var mergedQuery = ArgumentCaptor.forClass(Query.class);
-        verify(storageManager).searchEntities(eq(SearchIndexReferences.CHANGE_REQUESTS), mergedQuery.capture(), any(),
-                anyList(), anyInt(), anyInt());
-        final var mergedAt = (RangeQuery) ((BoolQuery) mergedQuery.getValue()).getFilterClauses().get(0);
-        assertEquals("mergedAt", mergedAt.getField());
-        assertEquals(response.from(), mergedAt.getFrom());
-        assertNull(mergedAt.getTo());
+        verify(storageManager, never()).searchEntities(any(), any(), any(), anyList(), anyInt(), anyInt());
+        verify(storageManager, never()).search(eq(SearchIndexReferences.COMMENTS), any(), any(), anyList(), anyList(),
+                anyInt(), anyInt());
         final var origin = (FiltersAggregator) captor.getValue().get(0);
         assertEquals(List.of("arnold", "workflow", "ai", "human", "persona", "general"), List.copyOf(origin.getFilters().keySet()));
         final var workflow = (BoolQuery) origin.getFilters().get("workflow");
@@ -144,45 +140,6 @@ class ReviewFeedbackMetricsServiceTest {
         assertEquals(List.of(origin.getFilters().get("arnold")), workflow.getMustNotClauses());
         assertEquals(30 * ReviewFeedbackMetricsService.DAY_MS, response.to() - response.from());
         assertEquals(0, response.arnold().total());
-        assertNull(response.arnold().acceptanceRate());
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void testMetrics_shouldSplitCommentsIntoAiAndHuman() {
-        stub(Map.of());
-        final var ai = bucket(8, Map.of(
-                "resolvable", FiltersAggregation.builder().name("resolvable").buckets(Map.of("resolvable",
-                        bucket(6, Map.of("resolved", FiltersAggregation.builder().name("resolved")
-                                .buckets(Map.of("resolved", bucket(3, Map.of()))).build())))).build(),
-                "mergeRequests", CardinalityAggregation.builder().name("mergeRequests").count(4).build(),
-                "weeks", FiltersAggregation.builder().name("weeks").buckets(Map.of("week_1", bucket(8, Map.of())))
-                        .build()));
-        final var human = bucket(5, Map.of(
-                "byMergeRequestAuthor", FiltersAggregation.builder().name("byMergeRequestAuthor")
-                        .buckets(Map.of("byMergeRequestAuthor", bucket(2, Map.of()))).build()));
-        final SearchResult<CommentDocument> comments = SearchResult.<CommentDocument>builder()
-                .aggregations(Map.of("author", FiltersAggregation.builder().name("author")
-                        .buckets(Map.of("ai", ai, "human", human)).build()))
-                .build();
-        doReturn(comments).when(storageManager)
-                .search(eq("CORE_COMMENTS"), any(), any(), anyList(), anyList(), anyInt(), anyInt());
-
-        final var authorship = service.metrics(MONDAY, MONDAY + 14 * ReviewFeedbackMetricsService.DAY_MS,
-                Map.of("project", "ignored-for-comments")).authorship();
-
-        final ArgumentCaptor<List<Aggregator>> captor = ArgumentCaptor.forClass(List.class);
-        verify(storageManager).search(eq("CORE_COMMENTS"), any(), any(), anyList(), captor.capture(), eq(0), eq(0));
-        final var author = (FiltersAggregator) captor.getValue().get(0);
-        assertEquals(List.of("ai", "human"), List.copyOf(author.getFilters().keySet()));
-        assertEquals("arnold-bot", authorship.aiAuthor());
-        assertEquals(8, authorship.ai().total());
-        assertEquals(50.0, authorship.ai().resolutionRate());
-        assertEquals(4, authorship.ai().mergeRequests());
-        assertEquals(List.of(0L, 8L), authorship.ai().weekly().stream().map(week -> week.total()).toList());
-        assertEquals(5, authorship.human().total());
-        assertEquals(2, authorship.human().byMergeRequestAuthor());
-        assertNull(authorship.human().resolutionRate());
     }
 
     @Test
@@ -204,36 +161,6 @@ class ReviewFeedbackMetricsServiceTest {
         assertEquals(List.of(wednesday, MONDAY + ReviewFeedbackMetricsService.WEEK_MS), weeks);
         assertEquals(ReviewFeedbackMetricsService.MAX_WEEKS, capped.size());
         assertEquals(MONDAY + 51 * ReviewFeedbackMetricsService.WEEK_MS, capped.get(capped.size() - 1));
-    }
-
-    @Test
-    void testMetrics_shouldPageMergedRequestsAndSkipNonNumericProviderIds() {
-        stub(Map.of());
-        final var numeric = mock(MergeRequestDocument.class);
-        when(numeric.id()).thenReturn("gitlab:1:1");
-        when(numeric.providerId()).thenReturn("123");
-        final var opaque = mock(MergeRequestDocument.class);
-        when(opaque.id()).thenReturn("gitlab:1:2");
-        when(opaque.providerId()).thenReturn("not-a-number");
-        doReturn(Collections.nCopies(1000, numeric)).when(storageManager).searchEntities(
-                eq(SearchIndexReferences.CHANGE_REQUESTS), any(), any(), anyList(), anyInt(), eq(0));
-        doReturn(List.of(opaque)).when(storageManager).searchEntities(
-                eq(SearchIndexReferences.CHANGE_REQUESTS), any(), any(), anyList(), anyInt(), eq(1000));
-
-        service.metrics(MONDAY, MONDAY + ReviewFeedbackMetricsService.WEEK_MS, Map.of());
-
-        final var feedbackQuery = ArgumentCaptor.forClass(Query.class);
-        verify(storageManager).search(eq("CORE_REVIEWS"), feedbackQuery.capture(), any(), anyList(), anyList(), eq(0),
-                eq(0));
-        final var providerIds = termsValues(feedbackQuery.getValue());
-        assertEquals(1000, providerIds.size());
-        assertTrue(providerIds.stream().allMatch(Long.valueOf(123)::equals));
-        final var commentQuery = ArgumentCaptor.forClass(Query.class);
-        verify(storageManager).search(eq(SearchIndexReferences.COMMENTS), commentQuery.capture(), any(), anyList(),
-                anyList(), eq(0), eq(0));
-        final var ids = termsValues(commentQuery.getValue());
-        assertEquals(1001, ids.size());
-        assertEquals("gitlab:1:2", ids.get(1000));
     }
 
     @Test
@@ -308,11 +235,6 @@ class ReviewFeedbackMetricsServiceTest {
 
     private static FiltersAggregation.Bucket bucket(final long count, final Map<String, Aggregation> aggregations) {
         return FiltersAggregation.Bucket.builder().count(count).aggregations(aggregations).build();
-    }
-
-    private static List<Object> termsValues(final Query query) {
-        return ((BoolQuery) query).getFilterClauses().stream().filter(TermsQuery.class::isInstance)
-                .map(TermsQuery.class::cast).findFirst().orElseThrow().getValues();
     }
 
     private static StatsAggregation stats(final String name, final long count, final double average, final double sum) {

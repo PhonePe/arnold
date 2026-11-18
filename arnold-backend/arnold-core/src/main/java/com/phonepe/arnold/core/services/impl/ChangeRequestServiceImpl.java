@@ -15,11 +15,13 @@
  */
 
 package com.phonepe.arnold.core.services.impl;
+import com.google.common.base.Suppliers;
 import com.phonepe.arnold.core.services.RunnerDispatcher;
 import com.livetheoogway.crudstore.core.ConcurrentUpdateException;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
+import com.phonepe.arnold.core.model.review.CommentAssessmentRecord;
 import com.phonepe.arnold.core.model.review.ReviewProgress;
 import com.phonepe.arnold.core.model.review.SmartDiffRecord;
 import com.phonepe.arnold.core.events.ArnoldSignalPublisher;
@@ -31,6 +33,7 @@ import com.phonepe.arnold.core.provider.VersionControlProviders;
 import com.phonepe.arnold.core.services.AnalysisExecutionService;
 import com.phonepe.arnold.core.services.ChangeRequestService;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeChangeRequestStore;
+import com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeReviewProgressStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeSmartDiffStore;
 import com.phonepe.arnold.models.mergerequest.MergeRequestResponse;
@@ -56,6 +59,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 @Slf4j
 @Singleton
@@ -78,6 +82,7 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
     private final ArnoldSignalPublisher signals;
     private final AnalysisExecutionService executions;
     private final ProjectionQueue projections;
+    private final AerospikeCommentAssessmentStore assessmentStore;
 
     @Inject
     public ChangeRequestServiceImpl(final AerospikeChangeRequestStore mergeRequestStore,
@@ -87,7 +92,8 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
                                     final RunnerDispatcher pipelines,
                                     final ArnoldSignalPublisher signals,
                                     final AnalysisExecutionService executions,
-                                    final ProjectionQueue projections) {
+                                    final ProjectionQueue projections,
+                                    final AerospikeCommentAssessmentStore assessmentStore) {
         this.mergeRequestStore = mergeRequestStore;
         this.providers = providers;
         this.reviewProgressStore = reviewProgressStore;
@@ -96,6 +102,7 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
         this.signals = signals;
         this.executions = executions;
         this.projections = projections;
+        this.assessmentStore = assessmentStore;
     }
 
     @Override
@@ -286,6 +293,7 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
     public SmartDiffResponse updateSmartDiff(final VersionControlProviderType provider, final long projectId, final long iid,
                                              final SmartDiffResultRequest request) {
         final var id = SmartDiffRecord.key(provider, projectId, iid, request.getHeadSha());
+        final var assessmentsSaved = Suppliers.memoize(() -> saveAssessments(provider, projectId, iid, request));
         for (var attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt++) {
             final var current = smartDiffStore.getWithVersion(id)
                     .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
@@ -304,16 +312,8 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
                     throw ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build();
                 }
             }
-            final var updated = new SmartDiffRecord(id, request.getHeadSha(), request.getExecutionId(),
-                    request.getStatus(), request.getSummary(), request.getGroups(), System.currentTimeMillis(),
-                    request.getErrorMessage(),
-                    orElse(request.getCommentAssessmentStatus(),
-                            current.value().commentAssessmentStatus()),
-                    orElse(request.getAssessedCommentCount(),
-                            current.value().assessedCommentCount()),
-                    current.value().requestedBy(), current.value().execution(), current.value().requestedAt(),
-                    orElse(request.getUsage(), current.value().usage()),
-                    current.value().pipelineId());
+            final var updated = completedRecord(id, current.value(), request,
+                    assessmentsSaved::get);
             try {
                 smartDiffStore.checkAndUpdate(updated, current.version());
                 projectSmartDiff(updated);
@@ -330,6 +330,49 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
             }
         }
         throw ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build();
+    }
+
+    private SmartDiffRecord completedRecord(final String id, final SmartDiffRecord current,
+                                            final SmartDiffResultRequest request,
+                                            final BooleanSupplier assessmentsSaved) {
+        var assessmentStatus = orElse(request.getCommentAssessmentStatus(), current.commentAssessmentStatus());
+        var assessedCount = orElse(request.getAssessedCommentCount(), current.assessedCommentCount());
+        if (COMPLETED.equals(request.getStatus()) && COMPLETED.equals(request.getCommentAssessmentStatus())
+                && !assessmentsSaved.getAsBoolean()) {
+            assessmentStatus = FAILED;
+            assessedCount = 0;
+        }
+        return new SmartDiffRecord(id, request.getHeadSha(), request.getExecutionId(),
+                request.getStatus(), request.getSummary(), request.getGroups(), System.currentTimeMillis(),
+                request.getErrorMessage(), assessmentStatus, assessedCount,
+                current.requestedBy(), current.execution(), current.requestedAt(),
+                orElse(request.getUsage(), current.usage()),
+                current.pipelineId());
+    }
+
+    private boolean saveAssessments(final VersionControlProviderType provider, final long projectId, final long iid,
+                                    final SmartDiffResultRequest request) {
+        final var assessedAt = System.currentTimeMillis();
+        try {
+            Optional.ofNullable(request.getCommentAssessments()).orElse(List.of())
+                    .forEach(assessment -> assessmentStore.upsert(CommentAssessmentRecord.builder()
+                            .id(CommentAssessmentRecord.key(provider, projectId, iid, assessment.getNoteId()))
+                            .projectId(projectId)
+                            .mrIid(iid)
+                            .noteId(assessment.getNoteId())
+                            .discussionId(assessment.getDiscussionId())
+                            .acceptanceStatus(assessment.getStatus())
+                            .score(assessment.getScore())
+                            .reasoning(assessment.getReasoning())
+                            .hasSuggestion(assessment.getHasSuggestion())
+                            .assessedSha(request.getHeadSha())
+                            .assessedAt(assessedAt)
+                            .build()));
+            return true;
+        } catch (RuntimeException failure) {
+            log.warn("Could not store comment assessments for {}:{}", projectId, iid, failure);
+            return false;
+        }
     }
 
     private static <T> T orElse(final T value, final T fallback) {

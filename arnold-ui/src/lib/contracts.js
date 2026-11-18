@@ -266,9 +266,6 @@ function mapFeedbackOrigin(origin) {
   const score = value.score || {};
   return {
     total: requiredNumber(value.total || 0),
-    accepted: requiredNumber(value.accepted || 0),
-    actionable: requiredNumber(value.actionable || 0),
-    acceptanceRate: nullableNumber(value.acceptanceRate),
     score: {
       count: requiredNumber(score.count || 0),
       average: nullableNumber(score.average),
@@ -286,8 +283,7 @@ function mapFeedbackOrigin(origin) {
     weekly: (Array.isArray(value.weekly) ? value.weekly : []).map((week) => ({
       weekStart: requiredString(week.weekStart),
       total: requiredNumber(week.total || 0),
-      accepted: requiredNumber(week.accepted || 0),
-      acceptanceRate: nullableNumber(week.acceptanceRate),
+      acceptance: countMap(week.acceptance),
     })),
   };
 }
@@ -431,29 +427,12 @@ export function mapTokenUsageMetricsResponse(response) {
   };
 }
 
-function mapCommentAuthors(authors) {
-  const value = authors && typeof authors === 'object' ? authors : {};
-  return {
-    total: requiredNumber(value.total || 0),
-    resolvable: requiredNumber(value.resolvable || 0),
-    resolved: requiredNumber(value.resolved || 0),
-    resolutionRate: nullableNumber(value.resolutionRate),
-    mergeRequests: requiredNumber(value.mergeRequests || 0),
-    byMergeRequestAuthor: requiredNumber(value.byMergeRequestAuthor || 0),
-    feedback: mapFeedbackOrigin(value.feedback),
-    weekly: (Array.isArray(value.weekly) ? value.weekly : []).map((week) => ({
-      weekStart: requiredString(week.weekStart),
-      total: requiredNumber(week.total || 0),
-    })),
-  };
-}
-
 function mapCommentAuthorship(authorship) {
   const value = authorship && typeof authorship === 'object' ? authorship : {};
   return {
-    aiAuthor: typeof value.aiAuthor === 'string' ? value.aiAuthor : '',
-    ai: mapCommentAuthors(value.ai),
-    human: mapCommentAuthors(value.human),
+    aiAuthor: typeof value.aiAuthor === 'string' ? value.aiAuthor : 'cibot',
+    ai: mapFeedbackOrigin(value.ai),
+    human: mapFeedbackOrigin(value.human),
   };
 }
 

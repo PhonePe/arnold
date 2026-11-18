@@ -62,6 +62,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 class ChangeRequestServiceImplTest {
@@ -79,9 +80,11 @@ class ChangeRequestServiceImplTest {
     }
     private final com.phonepe.arnold.core.services.AnalysisExecutionService executions
             = mock(com.phonepe.arnold.core.services.AnalysisExecutionService.class);
+    private final com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore assessmentStore
+            = mock(com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore.class);
     private final ChangeRequestServiceImpl service = new ChangeRequestServiceImpl(changeRequestStore, providers,
             reviewProgressStore, smartDiffStore, pipelines, signals, executions,
-            mock(ProjectionQueue.class));
+            mock(ProjectionQueue.class), assessmentStore);
 
     @Test
     void testSynchronize_shouldPreserveReviewerProgress_whenRestSnapshotOmitsStates() throws Exception {
@@ -523,6 +526,57 @@ class ChangeRequestServiceImplTest {
             assertEquals(1, reported.size());
             assertEquals("smart_diff:" + executionId, reported.get(0).job().id());
             assertEquals(usage, reported.get(0).job().usage());
+        }
+
+        @Test
+        void testUpdateSmartDiff_shouldStoreCommentAssessments_whenAssessmentCompleted() {
+            when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.of(Versioned.of(
+                    record("queued", List.of(), null), 4L)));
+            final var request = assessedRequest();
+
+            final var result = service.updateSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L, request);
+
+            assertEquals("completed", result.commentAssessmentStatus());
+            verify(assessmentStore).upsert(argThat(stored -> stored.id().equals("comment-assessment:gitlab:10:12:77")
+                    && stored.acceptanceStatus() == com.phonepe.arnold.models.request.AcceptanceStatus.APPLIED
+                    && stored.assessedSha().equals(headSha) && stored.discussionId().equals("d-1")));
+        }
+
+        @Test
+        void testUpdateSmartDiff_shouldStoreAssessmentsOnce_whenAerospikeGenerationChanges() {
+            final var queued = record("queued", List.of(), null);
+            when(smartDiffStore.getWithVersion(id))
+                    .thenReturn(Optional.of(Versioned.of(queued, 6L)), Optional.of(Versioned.of(queued, 7L)));
+            doThrow(new ConcurrentUpdateException("race")).doNothing()
+                    .when(smartDiffStore).checkAndUpdate(any(SmartDiffRecord.class), any());
+
+            final var result = service.updateSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L, assessedRequest());
+
+            assertEquals("completed", result.commentAssessmentStatus());
+            verify(assessmentStore, times(1)).upsert(any());
+        }
+
+        @Test
+        void testUpdateSmartDiff_shouldMarkAssessmentFailed_whenAssessmentsCannotBeStored() {
+            when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.of(Versioned.of(
+                    record("queued", List.of(), null), 4L)));
+            doThrow(new RuntimeException("down")).when(assessmentStore).upsert(any());
+
+            final var result = service.updateSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L, assessedRequest());
+
+            assertEquals("completed", result.status());
+            assertEquals("failed", result.commentAssessmentStatus());
+            assertEquals(0, result.assessedCommentCount());
+        }
+
+        private SmartDiffResultRequest assessedRequest() {
+            final var assessment = com.phonepe.arnold.models.mergerequest.SmartDiffCommentAssessment.builder()
+                    .noteId(77L).discussionId("d-1")
+                    .status(com.phonepe.arnold.models.request.AcceptanceStatus.APPLIED).score(0.9)
+                    .reasoning("Fixed").hasSuggestion(false).build();
+            return SmartDiffResultRequest.builder().executionId(executionId).headSha(headSha).status("completed")
+                    .summary("Review the API first.").groups(groups()).commentAssessmentStatus("completed")
+                    .assessedCommentCount(1).commentAssessments(List.of(assessment)).build();
         }
 
         @Test

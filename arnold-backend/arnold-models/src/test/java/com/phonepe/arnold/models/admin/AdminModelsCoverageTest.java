@@ -29,19 +29,16 @@ class AdminModelsCoverageTest {
     @Test
     void testReviewFeedbackMetricsResponse_shouldExposeComponents_whenBuilt() {
         final var score = new ReviewFeedbackMetricsResponse.Score(1, 2.0, 1.0, 3.0);
-        final var origin = new ReviewFeedbackMetricsResponse.Origin(10, 4, 8, 50.0, score, Map.of("a", 1L),
+        final var origin = new ReviewFeedbackMetricsResponse.Origin(10, score, Map.of("a", 1L),
                 Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                List.of(new ReviewFeedbackMetricsResponse.Week("w", 5, 2, 40.0)));
-        final var authors = new ReviewFeedbackMetricsResponse.Authors(9, 8, 4, 50.0, 3, 2,
-                List.of(new ReviewFeedbackMetricsResponse.CommentWeek("w", 9)), origin);
+                List.of(new ReviewFeedbackMetricsResponse.Week("w", 5, Map.of("applied", 2L))));
         final var response = new ReviewFeedbackMetricsResponse(1, 2, origin, origin,
-                new ReviewFeedbackMetricsResponse.Authorship("bot", authors, authors),
+                new ReviewFeedbackMetricsResponse.Authorship("bot", origin, origin),
                 new ReviewFeedbackMetricsResponse.PersonaSplit(origin, origin), null, null, null, null);
 
         assertEquals(3.0, response.arnold().score().max());
         assertEquals("w", response.arnold().weekly().get(0).weekStart());
-        assertEquals(9, response.authorship().ai().weekly().get(0).total());
-        assertEquals(50.0, response.authorship().human().resolutionRate());
+        assertEquals(2L, response.authorship().ai().weekly().get(0).acceptance().get("applied"));
         assertEquals(1L, (response.personaSplit().general().acceptance()).get("a"));
     }
 

@@ -49,6 +49,13 @@ const FOCUS = [
   { key: 'useful', label: 'Useful', swatch: 'bg-ok' },
   { key: 'notUseful', label: 'Not useful', swatch: 'bg-bad' },
 ];
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const STATUSES = [
+  { key: 'applied', label: 'Applied', swatch: 'bg-ok', color: 'var(--ok)' },
+  { key: 'partially_applied', label: 'Partially applied', swatch: 'bg-warn', color: 'var(--warn)' },
+  { key: 'ignored', label: 'Ignored', swatch: 'bg-bad', color: 'var(--bad)' },
+  { key: 'not_applicable', label: 'Not applicable', swatch: 'bg-faint', color: 'var(--faint)' },
+];
 const AUTHORS = [
   { key: 'ai', label: 'AI', bar: 'info', swatch: 'bg-[var(--sev-maint)]' },
   { key: 'human', label: 'Human', bar: 'success', swatch: 'bg-ok' },
@@ -59,34 +66,21 @@ const ARNOLD_FILTER = 'origin.keyword:arnold or _exists_:analysisRunId';
 // Every metric the admin view exposes, where it lives in the CORE_REVIEWS index and how to chart it.
 const METRIC_CATALOG = [
   {
-    key: 'aiShare', name: 'AI vs human comments', field: 'authorUsername (arnold.comments)',
-    meaning: 'Resolvable published MR comments by the configured AI author (AI) versus everyone else (human), with acceptance rate, outcomes and categories per type.',
-    chart: 'Weekly columns split by author type; 100% stacked for share',
-    kibana: 'Index arnold.comments · filter state:published and not deleted:true · split: filters authorUsername.keyword:<AI author> / not',
+    key: 'aiShare', name: 'AI vs human comments', field: 'reviewer.username',
+    meaning: 'Comments with recorded feedback raised by cibot (AI) versus anyone else (human), with outcomes and categories per type.',
+    chart: 'Stacked weekly columns of acceptance status per author type',
+    kibana: 'Filters reviewer.username.keyword:cibot / not reviewer.username.keyword:cibot · breakdown: terms acceptanceStatus.keyword',
   },
-  {
-    key: 'resolution', name: 'Thread resolution rate', field: 'resolvable, resolved (arnold.comments)',
-    meaning: 'Resolved ÷ resolvable thread comments, per author type.',
-    chart: 'Grouped bar or KPI per author type',
-    kibana: 'Lens formula · count(kql=\'resolved:true\') / count(kql=\'resolvable:true\')',
-  },
-
   {
     key: 'volume', name: 'Comment volume', field: 'count, noteCreatedAt',
-    meaning: 'Review comments with recorded feedback in the period.',
+    meaning: 'Inline review comments with recorded feedback, posted in the period (IST).',
     chart: 'Weekly columns split by origin',
     kibana: 'Vertical bar · X: date histogram on noteCreatedAt (1w) · split series: filters by origin',
   },
   {
-    key: 'acceptance', name: 'Acceptance rate', field: 'acceptanceStatus',
-    meaning: '(applied + partially_applied) ÷ (total − not_applicable). How often authors act on a comment.',
-    chart: 'Weekly line or columns per origin',
-    kibana: 'Lens formula · count(kql=\'acceptanceStatus:(applied or partially_applied)\') / count(kql=\'not acceptanceStatus:not_applicable\')',
-  },
-  {
     key: 'outcomes', name: 'Outcome mix', field: 'acceptanceStatus',
-    meaning: 'Share of applied, partially applied, ignored and not applicable comments.',
-    chart: '100% stacked bar per origin',
+    meaning: 'Count and share of applied, partially applied, ignored and not applicable comments.',
+    chart: '100% stacked bar per origin; stacked weekly columns',
     kibana: 'Bar (percentage) · breakdown: terms acceptanceStatus.keyword',
   },
   {
@@ -110,7 +104,7 @@ const METRIC_CATALOG = [
   {
     key: 'suggestion', name: 'Suggestion usage', field: 'hasSuggestion',
     meaning: 'Comments that carried an applicable code suggestion.',
-    chart: 'Grouped bar; pair with acceptance rate',
+    chart: 'Grouped bar; pair with outcome mix',
     kibana: 'Bar · terms hasSuggestion · split by origin',
   },
   {
@@ -122,8 +116,8 @@ const METRIC_CATALOG = [
   {
     key: 'model', name: 'Model', field: 'sourceModel',
     meaning: 'Which LLM produced the comment. Top 10.',
-    chart: 'Horizontal bar; compare acceptance per model',
-    kibana: 'Table · rows: terms sourceModel.keyword · metrics: count + acceptance formula',
+    chart: 'Horizontal bar; compare outcome mix per model',
+    kibana: 'Table · rows: terms sourceModel.keyword · columns: terms acceptanceStatus.keyword',
   },
   {
     key: 'persona', name: 'Persona', field: 'personaId',
@@ -159,15 +153,17 @@ const EMPTY_OPTIONS = Object.fromEntries(FILTER_FIELDS.filter((field) => field.o
 
 const selectClass = 'h-9 min-w-0 border border-border bg-surface px-3 text-[12px] text-fg focus-visible:border-accent focus-visible:outline-none';
 const percent = (value) => value == null ? '—' : `${value.toFixed(1)}%`;
-const toDateInput = (millis) => new Date(millis).toISOString().slice(0, 10);
+// Dates are IST calendar days; review feedback is recorded on IST machines.
+const toDateInput = (millis) => new Date(millis + IST_OFFSET_MS).toISOString().slice(0, 10);
+const istMidnight = (date) => Date.parse(`${date}T00:00:00+05:30`);
 
 function share(count, total) {
   return total ? (count / total) * 100 : 0;
 }
 
 function rangeFor(days) {
-  const today = Date.parse(toDateInput(Date.now()));
-  return { from: toDateInput(today - (Number(days) - 1) * DAY_MS), to: toDateInput(today) };
+  const now = Date.now();
+  return { from: toDateInput(now - (Number(days) - 1) * DAY_MS), to: toDateInput(now) };
 }
 
 function Legend({ series }) {
@@ -268,45 +264,140 @@ function Breakdown({ title, counts }) {
   );
 }
 
-function AuthorshipComparison({ authorship }) {
-  const rows = [
-    {
-      label: 'Avg comments per MR',
-      value: (data) => (data.mergeRequests ? (data.total / data.mergeRequests).toFixed(2) : '—'),
-    },
-    { label: 'Accepted / actionable', value: (data) => `${data.feedback.accepted} / ${data.feedback.actionable}` },
-    { label: 'Resolvable comments', value: (data) => data.total.toLocaleString() },
-    { label: 'Resolution rate', value: (data) => percent(data.resolutionRate) },
-    { label: 'Resolved / resolvable', value: (data) => `${data.resolved} / ${data.resolvable}` },
-    { label: 'Merge requests', value: (data) => data.mergeRequests.toLocaleString() },
-  ];
+function statusCounts(acceptance) {
+  const known = STATUSES.map((status) => ({ ...status, count: acceptance?.[status.key] || 0 }));
+  const other = Object.entries(acceptance || {})
+    .filter(([key]) => !STATUSES.some((status) => status.key === key))
+    .reduce((sum, [, count]) => sum + count, 0);
+  return other ? [...known, { key: 'other', label: 'Other', swatch: 'bg-muted', color: 'var(--muted)', count: other }] : known;
+}
+
+function pieStops(statuses, total) {
+  let start = 0;
+  return statuses.filter((status) => status.count).map((status) => {
+    const end = start + share(status.count, total);
+    const stop = `${status.color} ${start}% ${end}%`;
+    start = end;
+    return stop;
+  }).join(', ');
+}
+
+function StatusMix({ acceptance }) {
+  const statuses = statusCounts(acceptance);
+  const total = statuses.reduce((sum, status) => sum + status.count, 0);
+  if (!total) return <p className="py-6 text-[12px] text-muted">No acceptance status recorded.</p>;
   return (
-    <section className="grid gap-px border border-border bg-border sm:grid-cols-2">
-      {AUTHORS.map((author) => {
-        const data = authorship[author.key];
-        return (
-          <div key={author.key} className="bg-surface p-4 sm:p-5">
-            <div className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
-              <span className={`h-2.5 w-2.5 rounded-full ${author.swatch}`} aria-hidden="true" />
-              {author.label}
-            </div>
-            <div className="mt-2 font-display text-[40px] font-bold leading-none tracking-[-0.03em] text-fg">
-              {percent(data.feedback.acceptanceRate)}
-            </div>
-            <div className="mt-1 text-[13px] text-muted">acceptance rate</div>
-            <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-[12px]">
-              {rows.map((row) => (
-                <React.Fragment key={row.label}>
-                  <dt className="text-muted">{row.label}</dt>
-                  <dd className="text-right font-mono text-fg">{row.value(data)}</dd>
-                </React.Fragment>
-              ))}
-            </dl>
-            <Breakdown title="Acceptance outcomes" counts={data.feedback.acceptance} />
+    <div className="grid items-center gap-5 sm:grid-cols-[136px_1fr]">
+      <div
+        className="relative mx-auto h-[136px] w-[136px] rounded-full"
+        role="img"
+        aria-label={statuses.map((status) => `${status.label} ${status.count}`).join(', ')}
+        style={{ background: `conic-gradient(${pieStops(statuses, total)})` }}
+      >
+        <div className="absolute inset-[18%] flex flex-col items-center justify-center rounded-full bg-surface">
+          <span className="font-display text-[22px] font-bold leading-none text-fg">{total.toLocaleString()}</span>
+          <span className="mt-1 font-mono text-[9px] uppercase tracking-[0.12em] text-faint">comments</span>
+        </div>
+      </div>
+      <table className="w-full text-[12px]">
+        <thead className="font-mono text-[9px] uppercase tracking-[0.12em] text-faint">
+          <tr>
+            <th className="pb-1.5 text-left font-semibold">Status</th>
+            <th className="pb-1.5 text-right font-semibold">Count</th>
+            <th className="pb-1.5 text-right font-semibold">Share</th>
+          </tr>
+        </thead>
+        <tbody>
+          {statuses.map((status) => (
+            <tr key={status.key} className="border-t border-border">
+              <td className="py-1.5">
+                <span className="flex items-center gap-1.5 text-muted">
+                  <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${status.swatch}`} aria-hidden="true" />
+                  {status.label}
+                </span>
+              </td>
+              <td className="py-1.5 text-right font-mono text-fg">{status.count.toLocaleString()}</td>
+              <td className="py-1.5 text-right font-mono text-muted">{percent(share(status.count, total))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const CHART_HEIGHT = 'h-[200px]';
+const BAR_LABEL_PX = 16;
+
+function WeeklyBars({ group, weekly, maximum }) {
+  const ticks = [maximum, Math.round(maximum / 2), 0];
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
+        <span className={`h-2.5 w-2.5 rounded-full ${group.swatch}`} aria-hidden="true" />
+        {group.label}
+      </div>
+      {weekly.length === 0 ? (
+        <p className="py-8 text-center text-[13px] text-muted">No weeks in range.</p>
+      ) : (
+        <div className="mt-3 grid grid-cols-[32px_1fr] gap-2">
+          <div className={`flex ${CHART_HEIGHT} flex-col justify-between pb-5 pt-4 text-right font-mono text-[9px] text-faint`}>
+            {ticks.map((tick, index) => <span key={index} className="leading-none">{tick.toLocaleString()}</span>)}
           </div>
-        );
-      })}
-    </section>
+          <div className="overflow-x-auto">
+            <div className={`relative ${CHART_HEIGHT} min-w-full`}>
+              <div className="pointer-events-none absolute inset-x-0 bottom-5 top-4 flex flex-col justify-between" aria-hidden="true">
+                {ticks.map((tick, index) => <span key={index} className="border-t border-dashed border-border" />)}
+              </div>
+              <div className="relative flex h-full gap-1.5 sm:gap-2.5">
+                {weekly.map((week) => {
+                  const statuses = statusCounts(week.acceptance).filter((status) => status.count);
+                  return (
+                    <div key={week.weekStart} className="flex h-full min-w-7 flex-1 flex-col">
+                      <div className="flex flex-1 flex-col items-center justify-end">
+                        {week.total ? (
+                          <span className="mb-0.5 font-mono text-[9px] leading-none text-muted">{week.total.toLocaleString()}</span>
+                        ) : null}
+                        <div
+                          className="flex w-full max-w-7 flex-col-reverse"
+                          style={{ height: `calc((100% - ${BAR_LABEL_PX}px) * ${week.total / maximum})` }}
+                        >
+                          {statuses.map((status) => (
+                            <span
+                              key={status.key}
+                              title={`${weekLabel(week.weekStart)} · ${status.label}: ${status.count} (${percent(share(status.count, week.total))})`}
+                              className={status.swatch}
+                              style={{ height: `${share(status.count, week.total)}%` }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <span className="mt-1.5 h-3.5 truncate text-center font-mono text-[9px] uppercase leading-none text-faint">
+                        {weekLabel(week.weekStart)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WeeklyStatus({ metrics, series }) {
+  const maximum = Math.max(1, ...series.flatMap((group) => metrics[group.key].weekly.map((week) => week.total)));
+  return (
+    <Panel title="Weekly acceptance status" detail="Comments per IST week, stacked by status. Both charts share the same scale.">
+      <div className="grid gap-6 lg:grid-cols-2">
+        {series.map((group) => (
+          <WeeklyBars key={group.key} group={group} weekly={metrics[group.key].weekly} maximum={maximum} />
+        ))}
+      </div>
+      <div className="mt-4 border-t border-border pt-3"><Legend series={STATUSES} /></div>
+    </Panel>
   );
 }
 
@@ -362,7 +453,7 @@ function ActivityMetrics({ runs, groupRuns, smartDiffs, engagement }) {
         ]}
         data={{ runs, groupRuns }}
         title="Weekly runs"
-        detail="Single MR vs group analysis runs, per week (UTC)"
+        detail="Single MR vs group analysis runs, per week (IST)"
         value={(week) => week.total}
         format={(value) => (value || 0).toLocaleString()}
       />
@@ -388,7 +479,7 @@ function ActivityMetrics({ runs, groupRuns, smartDiffs, engagement }) {
         series={[{ key: 'smartDiffs', label: 'Smart diffs', swatch: 'bg-tertiary' }]}
         data={{ smartDiffs }}
         title="Weekly smart diffs"
-        detail="Smart diffs requested, per week (UTC)"
+        detail="Smart diffs requested, per week (IST)"
         value={(week) => week.total}
         format={(value) => (value || 0).toLocaleString()}
       />
@@ -432,7 +523,7 @@ function ActivityMetrics({ runs, groupRuns, smartDiffs, engagement }) {
           notUseful: { weekly: engagement.weekly.map((week) => ({ total: week.notUseful })) },
         }}
         title="Weekly focus-area ratings"
-        detail="Useful vs not useful ratings, per week (UTC)"
+        detail="Useful vs not useful ratings, per week (IST)"
         value={(week) => week.total}
         format={(value) => (value || 0).toLocaleString()}
       />
@@ -441,43 +532,44 @@ function ActivityMetrics({ runs, groupRuns, smartDiffs, engagement }) {
 }
 
 function Comparison({ metrics, series = ORIGINS }) {
-  const rows = [
-    { label: 'Comments', value: (origin) => origin.total.toLocaleString() },
-    { label: 'Accepted / actionable', value: (origin) => `${origin.accepted} / ${origin.actionable}` },
-    { label: 'Average score', value: (origin) => origin.score.average == null ? '—' : origin.score.average.toFixed(2) },
+  const stats = [
+    { label: 'Average score', value: (group) => group.score.average == null ? '—' : group.score.average.toFixed(2) },
     {
       label: 'With suggestion',
-      value: (origin) => percent(origin.total ? share(origin.suggestion.with_suggestion || 0, origin.total) : null),
+      value: (group) => percent(group.total ? share(group.suggestion.with_suggestion || 0, group.total) : null),
     },
   ];
   return (
-    <section className="grid gap-px border border-border bg-border sm:grid-cols-2">
-      {series.map((origin) => {
-        const data = metrics[origin.key];
-        return (
-          <div key={origin.key} className="bg-surface p-4 sm:p-5">
-            <div className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
-              <span className={`h-2.5 w-2.5 rounded-full ${origin.swatch}`} aria-hidden="true" />
-              {origin.label}
+    <section className="border border-border bg-surface">
+      <div className="grid gap-px bg-border sm:grid-cols-2">
+        {series.map((group) => {
+          const data = metrics[group.key];
+          return (
+            <div key={group.key} className="flex flex-col bg-surface">
+              <div className="flex items-center gap-2 px-4 pt-4 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-faint sm:px-5">
+                <span className={`h-2.5 w-2.5 rounded-full ${group.swatch}`} aria-hidden="true" />
+                {group.label}
+              </div>
+              <div className="flex-1 px-4 py-4 sm:px-5"><StatusMix acceptance={data.acceptance} /></div>
+              <dl className="grid grid-cols-2 gap-px border-t border-border bg-border">
+                {stats.map((stat) => (
+                  <div key={stat.label} className="bg-surface px-4 py-3 sm:px-5">
+                    <dt className="font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-faint">{stat.label}</dt>
+                    <dd className="mt-1 font-display text-[18px] font-bold leading-none text-fg">{stat.value(data)}</dd>
+                  </div>
+                ))}
+              </dl>
             </div>
-            <div className="mt-2 font-display text-[40px] font-bold leading-none tracking-[-0.03em] text-fg">
-              {percent(data.acceptanceRate)}
-            </div>
-            <div className="mt-1 text-[13px] text-muted">acceptance rate</div>
-            <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-[12px]">
-              {rows.map((row) => (
-                <React.Fragment key={row.label}>
-                  <dt className="text-muted">{row.label}</dt>
-                  <dd className="text-right font-mono text-fg">{row.value(data)}</dd>
-                </React.Fragment>
-              ))}
-            </dl>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </section>
   );
 }
+
+// `weekStart` is already an IST date, so format it without shifting zones.
+const weekLabel = (weekStart) => new Date(`${weekStart}T00:00:00Z`)
+  .toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 function WeeklyChart({ series, data, title, detail, value, format }) {
   const weeks = data[series[0].key].weekly.map((week, index) => ({
@@ -503,7 +595,7 @@ function WeeklyChart({ series, data, title, detail, value, format }) {
                 ))}
               </div>
               <span className="mt-2 truncate text-center font-mono text-[9px] uppercase text-faint">
-                {new Date(`${week.weekStart}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })}
+                {weekLabel(week.weekStart)}
               </span>
             </div>
           ))}
@@ -527,8 +619,8 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
   useEffect(() => {
     const controller = new AbortController();
     fetchReviewFeedbackMetrics({
-      from: Date.parse(range.from),
-      to: Date.parse(range.to) + DAY_MS,
+      from: istMidnight(range.from),
+      to: istMidnight(range.to) + DAY_MS,
       filters,
       signal: controller.signal,
     }).then((response) => {
@@ -553,8 +645,6 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
 
   return (
     <div className={`space-y-5 ${className}`} {...props}>
-      <MetricCatalog />
-
       <Tabs items={TABS} activeKey={tab} onTabChange={setTab} className="border-b border-border" aria-label="Metric groups" />
 
       <section className="flex flex-wrap items-end gap-3 border border-border bg-surface p-4 sm:p-5" aria-label="Metric filters">
@@ -638,18 +728,11 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
           <>
           <SectionHeading
             title="AI vs human comments"
-            detail={`Resolvable published MR comments. ${metrics.authorship.aiAuthor} is AI, everyone else is human. Acceptance comes from review feedback by reviewer type. Only merged merge requests are included; the date range applies to when the comment was posted.`}
+            detail={`Inline comments with recorded review feedback, posted in the range (IST). ${metrics.authorship.aiAuthor} is AI, everyone else is human.`}
             series={AUTHORS}
           />
-          <AuthorshipComparison authorship={metrics.authorship} />
-          <WeeklyChart
-            series={AUTHORS}
-            data={metrics.authorship}
-            title="Weekly comments by author type"
-            detail="Published comments, per week (UTC)"
-            value={(week) => week.total}
-            format={(value) => (value || 0).toLocaleString()}
-          />
+          <Comparison metrics={metrics.authorship} series={AUTHORS} />
+          <WeeklyStatus metrics={metrics.authorship} series={AUTHORS} />
 
           <SectionHeading
             title="Review personas vs general Arnold"
@@ -657,37 +740,23 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
             series={PERSONA_SPLIT}
           />
           <Comparison metrics={metrics.personaSplit} series={PERSONA_SPLIT} />
+          <WeeklyStatus metrics={metrics.personaSplit} series={PERSONA_SPLIT} />
 
           <SectionHeading
             title="Arnold vs previous workflow"
-            detail="Resolvable (inline) AI review comments with recorded feedback, split by who produced them."
+            detail="Inline AI review comments with recorded feedback, split by who produced them."
             series={ORIGINS}
           />
           <Comparison metrics={metrics} />
-          <div className="grid gap-5 lg:grid-cols-2">
-            <WeeklyChart
-              series={ORIGINS}
-              data={metrics}
-              title="Weekly comment volume"
-              detail="Comments with feedback, per week (UTC)"
-              value={(week) => week.total}
-              format={(value) => (value || 0).toLocaleString()}
-            />
-            <WeeklyChart
-              series={ORIGINS}
-              data={metrics}
-              title="Weekly acceptance rate"
-              detail="Applied + partially applied over actionable comments"
-              value={(week) => week.acceptanceRate}
-              format={percent}
-            />
-          </div>
+          <WeeklyStatus metrics={metrics} series={ORIGINS} />
           </>
           ) : (
             <ActivityMetrics runs={metrics.runs} groupRuns={metrics.groupRuns} smartDiffs={metrics.smartDiffs} engagement={metrics.engagement} />
           )}
         </div>
       ) : null}
+
+      <MetricCatalog />
     </div>
   );
 }

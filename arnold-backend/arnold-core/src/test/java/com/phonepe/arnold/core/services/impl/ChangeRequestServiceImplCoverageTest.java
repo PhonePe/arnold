@@ -75,7 +75,8 @@ class ChangeRequestServiceImplCoverageTest {
     void setUp() {
         when(providers.get(VersionControlProviderType.GITLAB)).thenReturn(provider);
         service = new ChangeRequestServiceImpl(changeStore, providers, progressStore, smartStore, pipelines, signals,
-                mock(AnalysisExecutionService.class), projections);
+                mock(AnalysisExecutionService.class), projections,
+                mock(com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore.class));
     }
 
     private static MergeRequestResponse mr(final String head) {

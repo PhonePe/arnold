@@ -18,6 +18,7 @@ package com.phonepe.arnold.core.services.impl;
 
 import com.phonepe.arnold.core.ArnoldCoreConfiguration;
 import com.phonepe.arnold.core.model.comment.CommentRecord;
+import com.phonepe.arnold.core.model.review.CommentAssessmentRecord;
 import com.phonepe.arnold.core.model.persona.PersonaAttribution;
 import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
 import com.phonepe.arnold.core.model.vcs.PublishedComment;
@@ -26,6 +27,7 @@ import com.phonepe.arnold.core.services.CommentService;
 import com.phonepe.arnold.core.services.ReviewFeedbackService;
 import com.phonepe.arnold.core.services.VersionControlSyncService;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
+import com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeCommentStore;
 import com.phonepe.arnold.models.comment.CommentResponse;
 import com.phonepe.arnold.models.comment.CreateDiscussionRequest;
@@ -33,6 +35,7 @@ import com.phonepe.arnold.models.comment.PublishReviewRequest;
 import com.phonepe.arnold.models.comment.ResolveDiscussionRequest;
 import com.phonepe.arnold.models.comment.UpdateDraftRequest;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument;
+import com.phonepe.arnold.models.request.AcceptanceStatus;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.inject.Inject;
@@ -55,6 +58,7 @@ public class CommentServiceImpl implements CommentService {
     private final ReviewFeedbackService reviewFeedbackService;
     private final AerospikeAnalysisRunStore analysisRunStore;
     private final String aiAuthor;
+    private final AerospikeCommentAssessmentStore assessmentStore;
 
     @Inject
     public CommentServiceImpl(final AerospikeCommentStore commentStore,
@@ -62,13 +66,15 @@ public class CommentServiceImpl implements CommentService {
                               final VersionControlSyncService syncService,
                               final ReviewFeedbackService reviewFeedbackService,
                               final AerospikeAnalysisRunStore analysisRunStore,
-                              final ArnoldCoreConfiguration configuration) {
+                              final ArnoldCoreConfiguration configuration,
+                              final AerospikeCommentAssessmentStore assessmentStore) {
         this.aiAuthor = configuration.getAnalysisConfiguration().getAiCommentAuthor();
         this.commentStore = commentStore;
         this.providers = providers;
         this.syncService = syncService;
         this.reviewFeedbackService = reviewFeedbackService;
         this.analysisRunStore = analysisRunStore;
+        this.assessmentStore = assessmentStore;
     }
 
     @Override
@@ -81,6 +87,7 @@ public class CommentServiceImpl implements CommentService {
         reconcileDeleted(provider, mergeRequestId, published);
         final var drafts = vcs.listDrafts(projectId, mrIid, userId);
         final var feedback = feedback(projectId, mrIid, published);
+        final var assessments = assessments(provider, projectId, mrIid, published);
         final var attributions = new HashMap<Long, PersonaAttribution>();
         published.forEach(comment -> {
             final var attribution = attribution(comment.persona(), feedback.get(comment.numericId()));
@@ -94,7 +101,10 @@ public class CommentServiceImpl implements CommentService {
                 .map(comment -> {
                     final var isPublished = comment.draftId() == null;
                     final var attribution = isPublished ? attributions.get(comment.numericId()) : null;
-                    return toResponse(comment, mergeRequestId, isPublished ? feedback.get(comment.numericId()) : null,
+                    final var noteFeedback = isPublished ? feedback.get(comment.numericId()) : null;
+                    final var assessment = isPublished
+                            ? assessment(assessments.get(comment.numericId()), noteFeedback) : null;
+                    return toResponse(comment, mergeRequestId, noteFeedback, assessment,
                             attribution, attribution == null ? null : personaNames.get(personaKey(attribution)));
                 })
                 .toList();
@@ -223,17 +233,17 @@ public class CommentServiceImpl implements CommentService {
     }
 
     private CommentResponse toResponse(final PublishedComment comment, final String mergeRequestId) {
-        return toResponse(comment, mergeRequestId, null, null, null);
+        return toResponse(comment, mergeRequestId, null, null, null, null);
     }
 
     private CommentResponse toResponse(final PublishedComment comment, final String mergeRequestId,
-                                       final ReviewFeedbackDocument feedback, final PersonaAttribution persona,
-                                       final String personaName) {
+                                       final ReviewFeedbackDocument feedback, final Assessment assessment,
+                                       final PersonaAttribution persona, final String personaName) {
         return new CommentResponse(comment.providerId(), mergeRequestId, comment.threadId(), comment.numericId(),
                 comment.draftId(), comment.authorId(), comment.authorUsername(), comment.body(), comment.state(),
                 comment.resolvable(), comment.resolved(), comment.individualNote(), false, GITLAB_SOURCE, comment.createdAt(),
-                comment.updatedAt(), System.currentTimeMillis(), feedback == null ? null : feedback.getAcceptanceStatus(),
-                feedback == null ? null : feedback.getAssessedSha(), feedback == null ? null : feedback.getReasoning(),
+                comment.updatedAt(), System.currentTimeMillis(), assessment == null ? null : assessment.status(),
+                assessment == null ? null : assessment.sha(), assessment == null ? null : assessment.reasoning(),
                 comment.position(), suggestions(comment),
                 runId(persona, feedback),
                 persona == null ? null : persona.personaId(), persona == null ? null : persona.version(), personaName,
@@ -318,6 +328,43 @@ public class CommentServiceImpl implements CommentService {
                     projectId, mrIid, error);
             return Map.of();
         }
+    }
+
+    private Map<Long, CommentAssessmentRecord> assessments(
+            final VersionControlProviderType provider, final long projectId, final long mrIid,
+            final List<PublishedComment> comments) {
+        if (comments.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            final var assessments = new HashMap<Long, CommentAssessmentRecord>();
+            assessmentStore.get(comments.stream()
+                            .map(comment -> CommentAssessmentRecord.key(provider, projectId, mrIid, comment.numericId()))
+                            .distinct().toList())
+                    .values().stream().filter(Objects::nonNull)
+                    .forEach(record -> assessments.put(record.noteId(), record));
+            return assessments;
+        } catch (RuntimeException error) {
+            log.warn("Could not enrich discussions with comment assessments for projectId={}, mrIid={}",
+                    projectId, mrIid, error);
+            return Map.of();
+        }
+    }
+
+    /**
+     * Smart-diff assessments and review-analysis feedback both judge a note; the more recent verdict wins.
+     */
+    private static Assessment assessment(final CommentAssessmentRecord smartDiff,
+                                         final ReviewFeedbackDocument feedback) {
+        final var feedbackAt = feedback == null || feedback.getIngestedAt() == null ? 0L : feedback.getIngestedAt();
+        if (smartDiff != null && (feedback == null || smartDiff.assessedAt() >= feedbackAt)) {
+            return new Assessment(smartDiff.acceptanceStatus(), smartDiff.assessedSha(), smartDiff.reasoning());
+        }
+        return feedback == null ? null
+                : new Assessment(feedback.getAcceptanceStatus(), feedback.getAssessedSha(), feedback.getReasoning());
+    }
+
+    private record Assessment(AcceptanceStatus status, String sha, String reasoning) {
     }
 
     private List<com.phonepe.arnold.models.comment.SuggestionResponse> suggestions(

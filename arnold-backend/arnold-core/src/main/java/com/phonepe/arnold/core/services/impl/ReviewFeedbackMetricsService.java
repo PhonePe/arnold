@@ -30,8 +30,6 @@ import com.phonepe.columbus.search.aggregator.metrics.StatsAggregator;
 import com.phonepe.columbus.search.query.Query;
 import com.phonepe.columbus.search.query.compound.BoolQuery;
 import com.phonepe.columbus.search.query.term.FieldExistsQuery;
-import com.phonepe.columbus.search.query.term.TermsQuery;
-import com.phonepe.arnold.models.es.MergeRequestDocument;
 import com.phonepe.columbus.search.query.term.RangeQuery;
 import com.phonepe.columbus.search.query.term.TermQuery;
 import com.phonepe.arnold.core.ArnoldCoreConfiguration;
@@ -40,7 +38,6 @@ import com.phonepe.arnold.core.elastic.SearchIndexReferences;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.models.admin.ReviewFeedbackMetricsResponse;
-import com.phonepe.arnold.models.admin.ReviewFeedbackMetricsResponse.Authors;
 import com.phonepe.arnold.models.admin.ReviewFeedbackMetricsResponse.Authorship;
 import com.phonepe.arnold.models.admin.ReviewFeedbackMetricsResponse.CommentWeek;
 import com.phonepe.arnold.models.admin.ReviewFeedbackMetricsResponse.Origin;
@@ -55,7 +52,6 @@ import com.phonepe.arnold.models.admin.ReviewFeedbackMetricsResponse.Runs;
 import com.phonepe.arnold.models.admin.ReviewFeedbackMetricsResponse.SmartDiffs;
 import com.phonepe.arnold.models.es.SmartDiffDocument;
 import com.phonepe.arnold.models.es.AnalysisRunDocument;
-import com.phonepe.arnold.models.es.CommentDocument;
 import com.phonepe.arnold.models.es.GroupAnalysisRunDocument;
 import com.phonepe.arnold.models.es.ReviewEngagementDocument;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument;
@@ -64,7 +60,7 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import java.time.DayOfWeek;
 import java.time.Instant;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -75,12 +71,11 @@ import static com.phonepe.arnold.core.common.Constants.FIELD_NOTE_CREATED_AT;
 import static com.phonepe.arnold.core.common.Constants.INDEX_REFERENCE;
 
 /**
- * Aggregates review-feedback outcomes from the {@code CORE_REVIEWS} index in a single search, bucketed by origin.
- * Feedback is attributed to Arnold when {@code origin=arnold} or it carries an {@code analysisRunId}; the latter
- * covers documents ingested before {@code origin} existed. The previous-workflow bucket holds the remaining feedback
- * authored by the configured AI comment author. A second search over {@code CORE_COMMENTS} splits all
- * published MR comments into AI (authored by the configured AI comment author) and human. Both searches select by when the note was
- * posted and keep only merge requests merged on or after the range start (comments on merged MRs only).
+ * Aggregates review-feedback outcomes from the {@code CORE_REVIEWS} index in a single search, bucketed by origin and
+ * reviewer. Only review analysis writes that index, after an MR merges, so every document is a comment on a merged
+ * MR; the range selects by when the note was posted. Feedback is attributed to Arnold when {@code origin=arnold} or it
+ * carries an {@code analysisRunId}; the latter covers documents ingested before {@code origin} existed. The
+ * previous-workflow bucket holds the remaining feedback authored by the configured AI author. Weeks start on Monday in IST.
  */
 @Singleton
 public class ReviewFeedbackMetricsService {
@@ -89,10 +84,9 @@ public class ReviewFeedbackMetricsService {
     static final long MAX_RANGE_MS = 366 * DAY_MS;
     // ponytail: weekly buckets capped to the most recent 27; switch to monthly buckets if longer trends matter.
     static final int MAX_WEEKS = 27;
+    static final ZoneId ZONE = ZoneId.of("Asia/Kolkata");
     private static final int TOP_N = 10;
-    private static final int MERGED_PAGE = 1000;
     private static final int FOCUS_AREAS = 100;
-    private static final int MAX_MERGED_REQUESTS = 10000;
     private static final String ORIGIN = "origin";
     private static final String ARNOLD = ReviewFeedbackDocument.ORIGIN_ARNOLD;
     private static final String WORKFLOW = ReviewFeedbackDocument.ORIGIN_WORKFLOW;
@@ -108,7 +102,6 @@ public class ReviewFeedbackMetricsService {
     private static final String COMMENT_TYPE = "commentType";
     private static final String CATEGORY = "category";
     private static final String HAS_SUGGESTION = "hasSuggestion";
-    private static final String NOT_APPLICABLE = "not_applicable";
     private static final String STATUS = "status";
     private static final String TYPE_FIELD = "type.keyword";
     private static final String CREATED_AT = "createdAt";
@@ -121,8 +114,9 @@ public class ReviewFeedbackMetricsService {
     private static final String TOKENS = "tokens";
     private static final String REQUESTED_AT = "requestedAt";
     private static final String NOT_USEFUL = "notUseful";
-    private static final String MERGE_REQUEST_ID_FIELD = "mergeRequestId.keyword";
     private static final String USEFUL = "useful";
+    private static final String MERGE_REQUESTS = "mergeRequests";
+    private static final String MERGE_REQUEST_ID_FIELD = "mergeRequestId.keyword";
     private static final Map<String, String> DIMENSIONS = dimensions();
     static final Map<String, String> FILTER_FIELDS = Map.of(
             PROJECT, "project.projectName.keyword",
@@ -135,11 +129,6 @@ public class ReviewFeedbackMetricsService {
             HAS_SUGGESTION, HAS_SUGGESTION);
     private static final String AI = "ai";
     private static final String HUMAN = "human";
-    private static final String AUTHOR = "author";
-    private static final String RESOLVABLE = "resolvable";
-    private static final String RESOLVED = "resolved";
-    private static final String MERGE_REQUESTS = "mergeRequests";
-    private static final String BY_MR_AUTHOR = "byMergeRequestAuthor";
 
     private final ESStorageManager storageManager;
     private final String aiAuthor;
@@ -153,7 +142,7 @@ public class ReviewFeedbackMetricsService {
 
     /**
      * @param filters query-param name (see {@link #FILTER_FIELDS}) to the exact value to match; blank values and
-     *                unknown names are ignored. They apply to review feedback only, not to comment authorship.
+     *                unknown names are ignored.
      */
     public ReviewFeedbackMetricsResponse metrics(final Long from, final Long to, final Map<String, ?> filters) {
         final var end = to == null ? System.currentTimeMillis() : to;
@@ -164,7 +153,7 @@ public class ReviewFeedbackMetricsService {
         }
         final var clauses = new ArrayList<Query>();
         clauses.add(RangeQuery.builder().field(FIELD_NOTE_CREATED_AT).from(start).to(end).includeUpper(false).build());
-        // Only inline (diff) notes are resolvable threads.
+        // Only inline (diff) notes.
         clauses.add(FieldExistsQuery.builder().field("position").build());
         FILTER_FIELDS.forEach((name, field) -> {
             final var value = filters == null ? null : filters.get(name);
@@ -172,11 +161,9 @@ public class ReviewFeedbackMetricsService {
                 clauses.add(term(field, value));
             }
         });
-        final var merged = mergedRequests(start);
-        clauses.add(TermsQuery.builder().field("mrId").values(merged.providerIds()).build());
         final var weeks = weekStarts(start, end);
         final var byOrigin = FiltersAggregator.builder().name(ORIGIN)
-                .filters(originFilters(aiAuthor))
+                .filters(originFilters())
                 .subAggregators(subAggregators(weeks, end, FIELD_NOTE_CREATED_AT))
                 .build();
         final var search = storageManager.search(INDEX_REFERENCE, BoolQuery.builder().filterClauses(clauses).build(),
@@ -188,7 +175,7 @@ public class ReviewFeedbackMetricsService {
         final var arnold = origin(buckets.get(ARNOLD), weeks);
         final var workflow = origin(buckets.get(WORKFLOW), weeks);
         return new ReviewFeedbackMetricsResponse(start, end, arnold, workflow,
-                authorship(start, end, weeks, merged.ids(), origin(buckets.get(AI), weeks), origin(buckets.get(HUMAN), weeks)),
+                new Authorship(aiAuthor, origin(buckets.get(AI), weeks), origin(buckets.get(HUMAN), weeks)),
                 new PersonaSplit(origin(buckets.get(PERSONA), weeks), origin(buckets.get(GENERAL), weeks)),
                 runs(start, end, weeks), smartDiffs(start, end, weeks), engagement(start, end, weeks),
                 groupRuns(start, end, weeks));
@@ -345,96 +332,7 @@ public class ReviewFeedbackMetricsService {
         return List.copyOf(result);
     }
 
-    private record MergedRequests(List<String> ids, List<Long> providerIds) {
-    }
-
-    // Comments in the range on an MR merged before the range start were posted after the merge, so they are not review
-    // activity; this lower bound excludes them and keeps the id list small.
-    private MergedRequests mergedRequests(final long start) {
-        final var query = BoolQuery.builder().filterClauses(List.of(
-                RangeQuery.builder().field("mergedAt").from(start).includeLower(true).build())).build();
-        final var ids = new ArrayList<String>();
-        final var providerIds = new ArrayList<Long>();
-        for (var offset = 0; offset < MAX_MERGED_REQUESTS; offset += MERGED_PAGE) {
-            final var page = storageManager.searchEntities(SearchIndexReferences.CHANGE_REQUESTS, query,
-                    new TypeReference<MergeRequestDocument>() { }, List.of(), MERGED_PAGE, offset);
-            page.forEach(mr -> {
-                ids.add(mr.id());
-                try {
-                    providerIds.add(Long.parseLong(mr.providerId()));
-                } catch (NumberFormatException ignored) {
-                    // not a numeric provider id; cannot match feedback documents
-                }
-            });
-            if (page.size() < MERGED_PAGE) {
-                break;
-            }
-        }
-        return new MergedRequests(List.copyOf(ids), List.copyOf(providerIds));
-    }
-
-    private Authorship authorship(final long start, final long end, final List<Long> weeks,
-                                final List<String> mergeRequestIds, final Origin aiFeedback, final Origin humanFeedback) {
-        final var query = BoolQuery.builder().filterClauses(List.of(
-                RangeQuery.builder().field(CREATED_AT).from(start).to(end).includeUpper(false).build(),
-                term("state.keyword", "published"),
-                term(RESOLVABLE, true),
-                TermsQuery.builder().field(MERGE_REQUEST_ID_FIELD).values(mergeRequestIds).build(),
-                term("deleted", false))).build();
-        final var ai = term("authorUsername.keyword", aiAuthor);
-        final var authorFilters = new LinkedHashMap<String, Query>();
-        authorFilters.put(AI, ai);
-        authorFilters.put(HUMAN, BoolQuery.builder().mustNot(ai).build());
-        final var byAuthor = FiltersAggregator.builder().name(AUTHOR).filters(authorFilters)
-                .subAggregators(List.of(
-                        FiltersAggregator.builder().name(RESOLVABLE).filters(Map.of(RESOLVABLE, term(RESOLVABLE, true)))
-                                .subAggregator(FiltersAggregator.builder().name(RESOLVED)
-                                        .filters(Map.of(RESOLVED, term(RESOLVED, true))).build()).build(),
-                        CardinalityAggregator.builder().name(MERGE_REQUESTS).field(MERGE_REQUEST_ID_FIELD).build(),
-                        FiltersAggregator.builder().name(BY_MR_AUTHOR)
-                                .filters(Map.of(BY_MR_AUTHOR, term(BY_MR_AUTHOR, true))).build(),
-                        weekAggregator(weeks, end, CREATED_AT, null)))
-                .build();
-        final var search = storageManager.search(SearchIndexReferences.COMMENTS, query,
-                new TypeReference<CommentDocument>() { }, List.of(), List.<Aggregator>of(byAuthor), 0, 0);
-        final var authors = search == null || search.getAggregations() == null ? null
-                : (FiltersAggregation) search.getAggregations().get(AUTHOR);
-        final var buckets = authors == null || authors.getBuckets() == null
-                ? Map.<String, FiltersAggregation.Bucket>of() : authors.getBuckets();
-        return new Authorship(aiAuthor, authors(buckets.get(AI), weeks, aiFeedback),
-                authors(buckets.get(HUMAN), weeks, humanFeedback));
-    }
-
-    private static Authors authors(final FiltersAggregation.Bucket bucket, final List<Long> weeks,
-                                   final Origin feedback) {
-        final var aggregations = bucket == null || bucket.getAggregations() == null
-                ? Map.<String, Aggregation>of() : bucket.getAggregations();
-        final var resolvable = only(aggregations.get(RESOLVABLE), RESOLVABLE);
-        final var resolved = resolvable == null || resolvable.getAggregations() == null ? null
-                : only(resolvable.getAggregations().get(RESOLVED), RESOLVED);
-        final var resolvableCount = resolvable == null ? 0 : resolvable.getCount();
-        final var resolvedCount = resolved == null ? 0 : resolved.getCount();
-        final var byMrAuthor = only(aggregations.get(BY_MR_AUTHOR), BY_MR_AUTHOR);
-        final var mergeRequests = aggregations.get(MERGE_REQUESTS) instanceof CardinalityAggregation cardinality
-                ? cardinality.getCount() : 0;
-        final var weekBuckets = aggregations.get(WEEKS) instanceof FiltersAggregation byWeek && byWeek.getBuckets() != null
-                ? byWeek.getBuckets() : Map.<String, FiltersAggregation.Bucket>of();
-        final var weekly = new ArrayList<CommentWeek>();
-        for (var index = 0; index < weeks.size(); index++) {
-            final var week = weekBuckets.get(weekKey(index));
-            weekly.add(new CommentWeek(weekStart(weeks.get(index)), week == null ? 0 : week.getCount()));
-        }
-        return new Authors(bucket == null ? 0 : bucket.getCount(), resolvableCount, resolvedCount,
-                rate(resolvedCount, resolvableCount), mergeRequests, byMrAuthor == null ? 0 : byMrAuthor.getCount(),
-                List.copyOf(weekly), feedback);
-    }
-
-    private static FiltersAggregation.Bucket only(final Aggregation aggregation, final String key) {
-        return aggregation instanceof FiltersAggregation filters && filters.getBuckets() != null
-                ? filters.getBuckets().get(key) : null;
-    }
-
-    private static Map<String, Query> originFilters(final String aiAuthor) {
+    private Map<String, Query> originFilters() {
         final var arnold = BoolQuery.builder().shouldClauses(List.of(term("origin.keyword", ARNOLD),
                 FieldExistsQuery.builder().field("analysisRunId").build())).minimumMatch("1").build();
         final var filters = new LinkedHashMap<String, Query>();
@@ -484,10 +382,7 @@ public class ReviewFeedbackMetricsService {
         final var acceptance = counts(aggregations.get(ACCEPTANCE));
         final var breakdowns = new LinkedHashMap<String, Map<String, Long>>();
         DIMENSIONS.keySet().forEach(name -> breakdowns.put(name, counts(aggregations.get(name))));
-        final var accepted = accepted(acceptance);
-        final var actionable = total - acceptance.getOrDefault(NOT_APPLICABLE, 0L);
-        return new Origin(total, accepted, actionable, rate(accepted, actionable),
-                score((StatsAggregation) aggregations.get(SCORE)), acceptance, breakdowns.get(PRIORITY),
+        return new Origin(total, score((StatsAggregation) aggregations.get(SCORE)), acceptance, breakdowns.get(PRIORITY),
                 breakdowns.get(COMMENT_TYPE), suggestion(breakdowns.get("suggestion")), breakdowns.get(CATEGORY),
                 breakdowns.get(MODEL), breakdowns.get(PERSONA), breakdowns.get(PROJECT),
                 weekly((FiltersAggregation) aggregations.get(WEEKS), weeks));
@@ -502,18 +397,16 @@ public class ReviewFeedbackMetricsService {
             final var total = bucket == null ? 0 : bucket.getCount();
             final var acceptance = bucket == null || bucket.getAggregations() == null ? Map.<String, Long>of()
                     : counts(bucket.getAggregations().get(ACCEPTANCE));
-            final var accepted = accepted(acceptance);
-            result.add(new Week(weekStart(weeks.get(index)), total, accepted,
-                    rate(accepted, total - acceptance.getOrDefault(NOT_APPLICABLE, 0L))));
+            result.add(new Week(weekStart(weeks.get(index)), total, acceptance));
         }
         return List.copyOf(result);
     }
 
     static List<Long> weekStarts(final long start, final long end) {
         final var weeks = new ArrayList<Long>();
-        var cursor = Instant.ofEpochMilli(start).atZone(ZoneOffset.UTC)
+        var cursor = Instant.ofEpochMilli(start).atZone(ZONE)
                 .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                .toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
+                .toLocalDate().atStartOfDay(ZONE).toInstant().toEpochMilli();
         for (; cursor < end; cursor += WEEK_MS) {
             weeks.add(Math.max(cursor, start));
         }
@@ -535,10 +428,6 @@ public class ReviewFeedbackMetricsService {
         return counts;
     }
 
-    private static long accepted(final Map<String, Long> acceptance) {
-        return acceptance.getOrDefault("applied", 0L) + acceptance.getOrDefault("partially_applied", 0L);
-    }
-
     private static Double rate(final long accepted, final long actionable) {
         return actionable <= 0 ? null : accepted * 100.0 / actionable;
     }
@@ -556,8 +445,8 @@ public class ReviewFeedbackMetricsService {
         return TermQuery.builder().field(field).value(value).build();
     }
 
-    private static String weekStart(final long millis) {
-        return Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString();
+    static String weekStart(final long millis) {
+        return Instant.ofEpochMilli(millis).atZone(ZONE).toLocalDate().toString();
     }
 
     private static String weekKey(final int index) {

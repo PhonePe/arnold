@@ -43,8 +43,6 @@ import com.phonepe.arnold.models.persona.PersonaMetricsSummaryResponse;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -213,7 +211,7 @@ public class PersonaMetricsService {
             final var acceptance = counts(sub(feedbackWeek, ACCEPTANCE));
             final var accepted = accepted(acceptance);
             result.add(new PersonaMetricsResponse.Week(
-                    Instant.ofEpochMilli(weeks.get(index)).atZone(ZoneOffset.UTC).toLocalDate().toString(),
+                    ReviewFeedbackMetricsService.weekStart(weeks.get(index)),
                     count(findingWeek), count(feedbackWeek), accepted,
                     rate(accepted, count(feedbackWeek) - acceptance.getOrDefault(NOT_APPLICABLE, 0L))));
         }
