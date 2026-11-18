@@ -15,7 +15,6 @@
  */
 
 package com.phonepe.arnold.core.services.impl;
-import com.google.common.base.Suppliers;
 import com.phonepe.arnold.core.services.RunnerDispatcher;
 import com.livetheoogway.crudstore.core.ConcurrentUpdateException;
 import com.phonepe.arnold.core.exception.ArnoldError;
@@ -59,6 +58,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 @Slf4j
@@ -293,7 +293,7 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
     public SmartDiffResponse updateSmartDiff(final VersionControlProviderType provider, final long projectId, final long iid,
                                              final SmartDiffResultRequest request) {
         final var id = SmartDiffRecord.key(provider, projectId, iid, request.getHeadSha());
-        final var assessmentsSaved = Suppliers.memoize(() -> saveAssessments(provider, projectId, iid, request));
+        final var assessmentsSaved = new AtomicReference<Boolean>();
         for (var attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt++) {
             final var current = smartDiffStore.getWithVersion(id)
                     .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
@@ -313,7 +313,8 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
                 }
             }
             final var updated = completedRecord(id, current.value(), request,
-                    assessmentsSaved::get);
+                    () -> assessmentsSaved.updateAndGet(saved -> saved != null ? saved
+                            : saveAssessments(provider, projectId, iid, request)));
             try {
                 smartDiffStore.checkAndUpdate(updated, current.version());
                 projectSmartDiff(updated);
