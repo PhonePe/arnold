@@ -84,6 +84,11 @@ public class AnalysisServiceImpl implements AnalysisService {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
         }
         final var changeRequestId = request.getMergeRequestId();
+        final var record = changeRequests.record(changeRequestId)
+                .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
+        if (!record.isOpen()) {
+            throw analysisNotAllowed(record.state());
+        }
         final var reviewPersonas = personaService.resolveForAnalysis(userId, request.getReviewPersonaIds());
         final var fingerprint = Integer.toHexString(Objects.hash(request.getPersonaIds(), reviewPersonas,
                 request.getRfcUrl(), request.getJiraTickets(), request.getReviewContext(), request.getExecution()));

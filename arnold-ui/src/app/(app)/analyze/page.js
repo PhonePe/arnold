@@ -77,6 +77,7 @@ function AnalyzeContent() {
   const [url, setUrl] = useState(() => searchParams.get('url') || '');
   const [mergeRequest, setMergeRequest] = useState(null);
   const selectedTarget = scope === 'group' ? group : mergeRequest;
+  const closedState = scope === 'single' && ['closed', 'merged'].includes(mergeRequest?.state?.toLowerCase()) ? mergeRequest.state.toLowerCase() : null;
   const [runId, setRunId] = useState(initialRunId);
   const [analysis, setAnalysis] = useState(null);
   const [status, setStatus] = useState(initialRunId ? 'polling' : initialMergeRequestId ? 'resolving' : 'idle');
@@ -401,7 +402,7 @@ function AnalyzeContent() {
   }
 
   async function start() {
-    if (!executionReady) return;
+    if (!executionReady || closedState) return;
     setStatus('starting');
     setError(null);
     try {
@@ -799,6 +800,7 @@ function AnalyzeContent() {
                 <div className="flex items-center justify-between gap-4 py-3"><dt className="font-mono text-xs text-muted">Status</dt><dd><Badge variant={selectedTarget ? 'success' : 'warning'}>{selectedTarget ? 'Ready' : 'Select scope'}</Badge></dd></div>
               </dl>
               <p className="mt-4 font-mono text-[10px] leading-4 text-muted">{scope === 'group' ? 'All member reviews and the combined review finish before findings are posted to each merge request or pull request.' : `Improve starts immediately and posts progress and suggestions directly on the ${providerName} ${mergeRequest?.provider === 'GITHUB' ? 'pull request' : 'merge request'}.`}</p>
+              {closedState ? <p className="mt-4 text-sm text-bad" role="alert">This change request is {closedState}. Analysis can only start on open change requests.</p> : null}
               {status === 'start-error' ? <ErrorState className="mt-4" title="Could not start analysis" error={startErrorMessage(error)} action={runningRunId(error) ? <a className="mt-3 inline-block text-sm text-accent-ink hover:underline" href={`/history?runId=${encodeURIComponent(runningRunId(error))}`}>View running analysis</a> : null} /> : null}
             </section>
           ) : null}
@@ -808,7 +810,7 @@ function AnalyzeContent() {
             {stepKey !== 'summary' ? <Button onClick={() => goToStep(currentStep + 1)} disabled={currentStep === 1 && !selectedTarget}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button> : (
               <div className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => router.push('/queue')}>Cancel</Button>
-                <Button size="lg" onClick={start} disabled={!executionReady || !selectedTarget || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
+                <Button size="lg" onClick={start} disabled={!executionReady || !selectedTarget || Boolean(closedState) || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
               </div>
             )}
           </div>
