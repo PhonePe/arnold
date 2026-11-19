@@ -100,6 +100,26 @@ class AnalysisServiceImplTest {
         verifyNoInteractions(store);
     }
 
+    @Test
+    void testStart_shouldGiveGenericRejection_whenThereIsNoActiveRunOrKnownState() {
+        trackChange("open");
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var service = service(store);
+        when(stateMachine.fire(eq(CHANGE_ID), org.mockito.ArgumentMatchers.<TransitionEvent<ReviewEvent, ReviewEventPayload>>any()))
+                .thenThrow(new GuardRejectedException(CHANGE_ID, ReviewState.ANALYSING, ReviewEvent.INVOKE_ANALYSIS))
+                .thenThrow(new IllegalTransitionException(CHANGE_ID, ReviewState.CREATED, ReviewEvent.INVOKE_ANALYSIS));
+        when(stateMachine.currentState(CHANGE_ID))
+                .thenReturn(Optional.of(StateInfo.of(ReviewState.ANALYSING, ReviewStateData.initial())))
+                .thenReturn(Optional.empty());
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            final var error = assertThrows(ArnoldError.class, () -> service.start(request(), "owner"));
+            assertEquals(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED, error.getErrorCode());
+            assertTrue(error.getParsedMessage().contains("cannot be started for this change request in its current state"));
+        }
+        verifyNoInteractions(store);
+    }
+
     private ChangeRequestRecord trackChange(final String state) {
         final var record = mock(ChangeRequestRecord.class);
         when(record.state()).thenReturn(state);
