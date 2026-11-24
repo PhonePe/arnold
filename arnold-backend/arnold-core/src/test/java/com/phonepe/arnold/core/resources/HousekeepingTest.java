@@ -19,7 +19,9 @@ package com.phonepe.arnold.core.resources;
 import com.phonepe.arnold.models.ArnoldResponse;
 import com.phonepe.arnold.core.services.HousekeepingService;
 import com.phonepe.arnold.models.es.BackfillResult;
+import com.phonepe.arnold.models.es.SourceModelBackfillResult;
 import com.phonepe.arnold.models.request.BackfillRequest;
+import com.phonepe.arnold.models.request.SourceModelBackfillRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -72,5 +74,14 @@ class HousekeepingTest {
         ArnoldResponse<BackfillResult> response =
                 housekeeping.backfillReviewFeedback(BackfillRequest.builder().build());
         assertEquals(expected, response.getResponse());
+    }
+
+    @Test
+    void testBackfillSourceModel_shouldDelegateToHousekeepingService_whenCalled() {
+        final var request = SourceModelBackfillRequest.builder().build();
+        final var expected = new SourceModelBackfillResult(true, 2, 1, 1, java.util.List.of());
+        when(housekeepingService.backfillSourceModel(request)).thenReturn(expected);
+
+        assertEquals(expected, housekeeping.backfillSourceModel(request).getResponse());
     }
 }

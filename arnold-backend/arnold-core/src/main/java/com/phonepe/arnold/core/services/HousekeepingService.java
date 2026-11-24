@@ -17,7 +17,9 @@
 package com.phonepe.arnold.core.services;
 
 import com.phonepe.arnold.models.es.BackfillResult;
+import com.phonepe.arnold.models.es.SourceModelBackfillResult;
 import com.phonepe.arnold.models.request.BackfillRequest;
+import com.phonepe.arnold.models.request.SourceModelBackfillRequest;
 
 /**
  * Operational / maintenance tasks for the review-feedback data set.
@@ -29,4 +31,10 @@ public interface HousekeepingService {
      * (null noteCreatedAt, and/or missing project / MR-author). Idempotent and resumable.
      */
     BackfillResult backfillReviewFeedback(final BackfillRequest request);
+
+    /**
+     * Rewrites {@code sourceModel} on Arnold-run Copilot feedback recorded as {@code recordedModel} to the model the
+     * run actually selected.
+     */
+    SourceModelBackfillResult backfillSourceModel(SourceModelBackfillRequest request);
 }

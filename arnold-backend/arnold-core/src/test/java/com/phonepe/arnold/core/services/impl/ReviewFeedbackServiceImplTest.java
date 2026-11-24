@@ -65,11 +65,14 @@ class ReviewFeedbackServiceImplTest {
     @Mock
     private ESStorageManager esStorageManager;
 
+    @Mock
+    private com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore analysisRuns;
+
     private ReviewFeedbackServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new ReviewFeedbackServiceImpl(scmMetadataService, esStorageManager, Executors.newCachedThreadPool());
+        service = new ReviewFeedbackServiceImpl(scmMetadataService, esStorageManager, Executors.newCachedThreadPool(), analysisRuns);
     }
 
     private static ReviewComment buildComment(Long noteId) {
@@ -289,6 +292,36 @@ class ReviewFeedbackServiceImplTest {
             assertEquals(3L, documentCaptor.getValue().getPersonaVersion());
             assertEquals("run-9", documentCaptor.getValue().getAnalysisRunId());
             assertEquals(ReviewFeedbackDocument.ORIGIN_ARNOLD, documentCaptor.getValue().getOrigin());
+        }
+
+        @Test
+        void testIngestFeedback_shouldUseRunSelectedModel_whenCopilotMarkerDisagrees() {
+            when(scmMetadataService.getMergeRequestNote(anyInt(), anyInt(), anyInt())).thenReturn(Optional.of(Note.builder()
+                    .id(59).body("Leak\n\n<!-- arnold-persona:run-9:netra@3 -->\n\n<!-- arnold -->").build()));
+            when(analysisRuns.selectedCopilotModel("run-9")).thenReturn(Optional.of("claude-opus-5.5"));
+            final var comment = ReviewComment.builder().noteId(59L).commentType(CommentType.INLINE)
+                    .status(AcceptanceStatus.APPLIED).sourceHarness("copilot").sourceModel("gpt-5.6-sol").build();
+
+            service.ingestFeedback(buildRequest(List.of(comment)));
+
+            final var documentCaptor = ArgumentCaptor.forClass(ReviewFeedbackDocument.class);
+            verify(esStorageManager).save(eq("CORE_REVIEWS"), eq("10:20:59"), documentCaptor.capture());
+            assertEquals("claude-opus-5.5", documentCaptor.getValue().getSourceModel());
+        }
+
+        @Test
+        void testIngestFeedback_shouldKeepReportedModel_whenRunLookupFails() {
+            when(scmMetadataService.getMergeRequestNote(anyInt(), anyInt(), anyInt())).thenReturn(Optional.of(Note.builder()
+                    .id(59).body("Leak\n\n<!-- arnold-persona:run-9:netra@3 -->\n\n<!-- arnold -->").build()));
+            when(analysisRuns.selectedCopilotModel("run-9")).thenThrow(new RuntimeException("aerospike down"));
+            final var comment = ReviewComment.builder().noteId(59L).commentType(CommentType.INLINE)
+                    .status(AcceptanceStatus.APPLIED).sourceHarness("copilot").sourceModel("gpt-5.6-sol").build();
+
+            assertEquals(1, service.ingestFeedback(buildRequest(List.of(comment))));
+
+            final var documentCaptor = ArgumentCaptor.forClass(ReviewFeedbackDocument.class);
+            verify(esStorageManager).save(eq("CORE_REVIEWS"), eq("10:20:59"), documentCaptor.capture());
+            assertEquals("gpt-5.6-sol", documentCaptor.getValue().getSourceModel());
         }
 
         @Test

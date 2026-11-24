@@ -24,7 +24,9 @@ import com.phonepe.arnold.core.services.ScmMetadataService;
 import com.phonepe.arnold.models.es.BackfillResult;
 import com.phonepe.arnold.models.es.ProjectInfo;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument;
+import com.phonepe.arnold.models.es.SourceModelBackfillResult;
 import com.phonepe.arnold.models.request.BackfillRequest;
+import com.phonepe.arnold.models.request.SourceModelBackfillRequest;
 import com.phonepe.arnold.core.elastic.ESStorageManager;
 import com.phonepe.arnold.models.scm.Note;
 import com.phonepe.arnold.models.scm.Project;
@@ -64,13 +66,52 @@ class HousekeepingServiceImplTest {
     private ESStorageManager esStorageManager;
 
     @Mock
+    private com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore analysisRuns;
 
     private HousekeepingServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new HousekeepingServiceImpl(scmMetadataService, esStorageManager,
-                Executors.newCachedThreadPool());
+                Executors.newCachedThreadPool(), analysisRuns);
+    }
+
+    @Test
+    void testBackfillSourceModel_shouldCorrectOnlyDifferingModels_whenRunsHaveMixedSelections() {
+        stubStaticPages(List.of(recordedDoc(1L, "picked"), recordedDoc(2L, "unselected"), recordedDoc(3L, "same"),
+                recordedDoc(4L, "picked"), recordedDoc(5L, "broken")), 500);
+        when(analysisRuns.selectedCopilotModel("picked")).thenReturn(Optional.of("claude-opus-5.5"));
+        when(analysisRuns.selectedCopilotModel("unselected")).thenReturn(Optional.empty());
+        when(analysisRuns.selectedCopilotModel("same")).thenReturn(Optional.of("gpt-5.6-sol"));
+        when(analysisRuns.selectedCopilotModel("broken")).thenThrow(new RuntimeException("aerospike down"));
+
+        final var result = service.backfillSourceModel(SourceModelBackfillRequest.builder().dryRun(false).build());
+
+        assertEquals(5, result.matched());
+        assertEquals(2, result.corrected());
+        assertEquals(2, result.skipped());
+        assertEquals(1, result.failedIds().size());
+        verify(analysisRuns).selectedCopilotModel("picked");
+        final var saved = ArgumentCaptor.forClass(ReviewFeedbackDocument.class);
+        verify(esStorageManager, org.mockito.Mockito.times(2)).save(eq("CORE_REVIEWS"), any(), saved.capture());
+        assertTrue(saved.getAllValues().stream().allMatch(doc -> "claude-opus-5.5".equals(doc.getSourceModel())));
+    }
+
+    @Test
+    void testBackfillSourceModel_shouldNotWrite_whenDryRun() {
+        stubStaticPages(List.of(recordedDoc(1L, "picked")), 500);
+        when(analysisRuns.selectedCopilotModel("picked")).thenReturn(Optional.of("claude-opus-5.5"));
+
+        final var result = service.backfillSourceModel(SourceModelBackfillRequest.builder().build());
+
+        assertEquals(1, result.corrected());
+        verify(esStorageManager, never()).save(any(), any(), any());
+    }
+
+    private static ReviewFeedbackDocument recordedDoc(final long noteId, final String runId) {
+        return ReviewFeedbackDocument.builder().mrId(100L).mrIid(12L).noteId(noteId)
+                .project(ProjectInfo.builder().projectId(10L).build()).analysisRunId(runId)
+                .sourceHarness("copilot").sourceModel("gpt-5.6-sol").build();
     }
 
     private static BackfillRequest request(final boolean dryRun) {
