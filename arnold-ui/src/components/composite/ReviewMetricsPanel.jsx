@@ -522,7 +522,7 @@ function ActivityMetrics({ runs, groupRuns, smartDiffs, engagement }) {
   );
 }
 
-function Comparison({ metrics, series = ORIGINS, showPersonaMetrics = false }) {
+function Comparison({ metrics, series = ORIGINS, showPersonaMetrics = false, hideAcceptance = false }) {
   const stats = [
     { label: 'Average score', value: (group) => group.score.average == null ? '—' : group.score.average.toFixed(2) },
     {
@@ -530,8 +530,8 @@ function Comparison({ metrics, series = ORIGINS, showPersonaMetrics = false }) {
       value: (group) => percent(group.total ? share(group.suggestion.with_suggestion || 0, group.total) : null),
     },
   ];
-  if (showPersonaMetrics) stats.push(
-    { label: 'Comments with feedback', value: (group) => group.total.toLocaleString() },
+  if (showPersonaMetrics) stats.push({ label: 'Comments with feedback', value: (group) => group.total.toLocaleString() });
+  if (showPersonaMetrics && !hideAcceptance) stats.push(
     { label: 'Accepted', value: ({ acceptance, total }) => {
       const actionable = total - (acceptance.not_applicable || 0);
       const accepted = (acceptance.applied || 0) + (acceptance.partially_applied || 0);
@@ -734,10 +734,12 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
 
           <SectionHeading
             title="Review personas vs general Arnold"
-            detail="Inline Arnold comments posted in the selected IST dates with recorded feedback. Accepted includes applied and partially applied outcomes and excludes not applicable from the denominator."
+            detail={filters.status
+              ? 'Showing inline Arnold comments with the selected outcome. Clear the outcome filter to see the acceptance rate.'
+              : 'Inline Arnold comments posted in the selected IST dates with recorded feedback. Accepted includes applied and partially applied outcomes and excludes not applicable from the denominator.'}
             series={PERSONA_SPLIT}
           />
-          <Comparison metrics={metrics.personaSplit} series={PERSONA_SPLIT} showPersonaMetrics />
+          <Comparison metrics={metrics.personaSplit} series={PERSONA_SPLIT} showPersonaMetrics hideAcceptance={!!filters.status || status === 'loading'} />
           <WeeklyStatus metrics={metrics.personaSplit} series={PERSONA_SPLIT} />
 
           <SectionHeading

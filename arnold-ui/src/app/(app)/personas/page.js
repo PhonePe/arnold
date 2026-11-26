@@ -335,6 +335,7 @@ export default function PersonasPage() {
       {!personas && !error ? <LoadingState label="Loading persona marketplace" /> : null}
       {personas && visible.length === 0 ? <EmptyState title={tab === 'mine' ? 'No personas managed yet' : 'No personas match'} description={tab === 'mine' ? 'Create a persona or ask a contributor to add you.' : 'Try another search.'} /> : null}
       {metrics ? <p className="mb-3 font-mono text-[11px] text-muted">Last {PERSONA_METRICS_DAYS} days (IST) · personas posted {metrics.personas.reduce((sum, entry) => sum + entry.posted, 0)} findings · general Arnold posted {metrics.general.posted} ({metrics.general.acceptanceRate == null ? '—' : `${metrics.general.acceptanceRate.toFixed(1)}%`} accepted)</p> : null}
+      {metrics ? <p className="mb-3 text-xs text-muted">Feedback counts and acceptance rates only include inline Arnold comments with a known posting date and diff position.</p> : null}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map((persona) => <PersonaCard key={persona.id} persona={persona} metrics={metricsById.get(persona.id) || (metrics ? { runs: 0, posted: 0, feedback: 0, acceptanceRate: null } : null)} managed={persona.contributorIds.includes(user?.id)} onEdit={openEditor} onPublish={changePublication} />)}</div>
     </div>
   );

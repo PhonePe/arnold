@@ -19,6 +19,8 @@ package com.phonepe.arnold.core.services.impl;
 import com.phonepe.columbus.search.aggregation.Aggregation;
 import com.phonepe.columbus.search.aggregation.bucket.FiltersAggregation;
 import com.phonepe.columbus.search.aggregation.bucket.TermsAggregation;
+import com.phonepe.columbus.search.aggregator.Aggregator;
+import com.phonepe.columbus.search.aggregator.bucket.FiltersAggregator;
 import com.phonepe.columbus.search.query.Query;
 import com.phonepe.columbus.search.query.compound.BoolQuery;
 import com.phonepe.columbus.search.query.term.FieldExistsQuery;
@@ -37,6 +39,7 @@ import java.util.Map;
 
 import static com.phonepe.arnold.core.common.Constants.INDEX_REFERENCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -75,7 +78,18 @@ class PersonaMetricsServiceTest {
 
         final var response = service.metrics("netra", MONDAY, MONDAY + 14 * ReviewFeedbackMetricsService.DAY_MS);
 
-        assertFeedbackQuery(response.from(), response.to());
+        final var feedback = assertFeedbackQuery(response.from(), response.to());
+        final var weeks = (FiltersAggregator) feedback.getSubAggregators().stream()
+                .filter(aggregator -> "weeks".equals(aggregator.getName())).findFirst().orElseThrow();
+        final var firstWeek = (RangeQuery) weeks.getFilters().get("week_0");
+        final var secondWeek = (RangeQuery) weeks.getFilters().get("week_1");
+        assertEquals(response.from(), firstWeek.getFrom());
+        assertEquals(firstWeek.getTo(), secondWeek.getFrom());
+        for (final var filter : weeks.getFilters().values()) {
+            final var week = (RangeQuery) filter;
+            assertEquals("noteCreatedAt", week.getField());
+            assertFalse(week.includeUpper());
+        }
         assertEquals(4, response.runs());
         assertEquals(new PersonaMetricsResponse.Findings(10, 8, 2), response.findings());
         assertEquals(new PersonaMetricsResponse.Acceptance(6, 3, 4, 75.0), response.acceptance());
@@ -150,9 +164,12 @@ class PersonaMetricsServiceTest {
                 () -> service.summary(MONDAY, MONDAY + ReviewFeedbackMetricsService.DAY_MS));
     }
 
-    private void assertFeedbackQuery(final long from, final long to) {
+    @SuppressWarnings("unchecked")
+    private FiltersAggregator assertFeedbackQuery(final long from, final long to) {
         final var query = ArgumentCaptor.forClass(Query.class);
-        verify(storageManager).search(eq(INDEX_REFERENCE), query.capture(), any(), anyList(), anyList(), eq(0), eq(0));
+        final ArgumentCaptor<List<Aggregator>> aggregators = ArgumentCaptor.forClass(List.class);
+        verify(storageManager).search(eq(INDEX_REFERENCE), query.capture(), any(), anyList(), aggregators.capture(),
+                eq(0), eq(0));
         assertEquals(List.of(
                 RangeQuery.builder().field("noteCreatedAt").from(from).to(to).includeUpper(false).build(),
                 FieldExistsQuery.builder().field("position").build(),
@@ -160,6 +177,7 @@ class PersonaMetricsServiceTest {
                         TermQuery.builder().field("origin.keyword").value("arnold").build(),
                         FieldExistsQuery.builder().field("analysisRunId").build())).minimumMatch("1").build()),
                 ((BoolQuery) query.getValue()).getFilterClauses());
+        return (FiltersAggregator) aggregators.getValue().get(0);
     }
 
     private void stub(final String index, final String name, final Map<String, FiltersAggregation.Bucket> buckets) {
