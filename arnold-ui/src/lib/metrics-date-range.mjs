@@ -1,0 +1,12 @@
+const DAY_MS = 24 * 60 * 60 * 1000;
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const toDateInput = (millis) => new Date(millis + IST_OFFSET_MS).toISOString().slice(0, 10);
+const istMidnight = (date) => Date.parse(`${date}T00:00:00+05:30`);
+
+export function metricDateRange(days, now = Date.now()) {
+  return { from: toDateInput(now - (Number(days) - 1) * DAY_MS), to: toDateInput(now) };
+}
+
+export function metricTimestampRange({ from, to }) {
+  return { from: istMidnight(from), to: istMidnight(to) + DAY_MS };
+}

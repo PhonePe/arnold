@@ -151,10 +151,7 @@ public class ReviewFeedbackMetricsService {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR)
                     .message("from must be before to and the range must not exceed 366 days").build();
         }
-        final var clauses = new ArrayList<Query>();
-        clauses.add(RangeQuery.builder().field(FIELD_NOTE_CREATED_AT).from(start).to(end).includeUpper(false).build());
-        // Only inline (diff) notes.
-        clauses.add(FieldExistsQuery.builder().field("position").build());
+        final var clauses = new ArrayList<>(inlineFeedbackClauses(start, end));
         FILTER_FIELDS.forEach((name, field) -> {
             final var value = filters == null ? null : filters.get(name);
             if (value != null && !value.toString().isBlank()) {
@@ -332,9 +329,18 @@ public class ReviewFeedbackMetricsService {
         return List.copyOf(result);
     }
 
-    private Map<String, Query> originFilters() {
-        final var arnold = BoolQuery.builder().shouldClauses(List.of(term("origin.keyword", ARNOLD),
+    static List<Query> inlineFeedbackClauses(final long start, final long end) {
+        return List.of(RangeQuery.builder().field(FIELD_NOTE_CREATED_AT).from(start).to(end).includeUpper(false).build(),
+                FieldExistsQuery.builder().field("position").build());
+    }
+
+    static Query arnoldFeedback() {
+        return BoolQuery.builder().shouldClauses(List.of(term("origin.keyword", ARNOLD),
                 FieldExistsQuery.builder().field("analysisRunId").build())).minimumMatch("1").build();
+    }
+
+    private Map<String, Query> originFilters() {
+        final var arnold = arnoldFeedback();
         final var filters = new LinkedHashMap<String, Query>();
         filters.put(ARNOLD, arnold);
         final var aiReviewer = term("reviewer.username.keyword", aiAuthor);

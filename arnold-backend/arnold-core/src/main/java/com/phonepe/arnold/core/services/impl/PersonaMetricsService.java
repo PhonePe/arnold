@@ -51,9 +51,12 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.LongConsumer;
 
+import static com.phonepe.arnold.core.common.Constants.FIELD_NOTE_CREATED_AT;
 import static com.phonepe.arnold.core.common.Constants.INDEX_REFERENCE;
 import static com.phonepe.arnold.core.services.impl.ReviewFeedbackMetricsService.DAY_MS;
 import static com.phonepe.arnold.core.services.impl.ReviewFeedbackMetricsService.MAX_RANGE_MS;
+import static com.phonepe.arnold.core.services.impl.ReviewFeedbackMetricsService.arnoldFeedback;
+import static com.phonepe.arnold.core.services.impl.ReviewFeedbackMetricsService.inlineFeedbackClauses;
 import static com.phonepe.arnold.core.services.impl.ReviewFeedbackMetricsService.weekStarts;
 
 /**
@@ -75,7 +78,6 @@ public class PersonaMetricsService {
     private static final String TYPE_FIELD = "type.keyword";
     private static final String PERSONA_ID_FIELD = "personaId.keyword";
     private static final String CREATED_AT = "createdAt";
-    private static final String INGESTED_AT = "ingestedAt";
     private static final String ACCEPTANCE_STATUS_FIELD = "acceptanceStatus.keyword";
     private static final String NOT_APPLICABLE = "not_applicable";
     private static final String ACCEPTANCE = "acceptance";
@@ -107,14 +109,14 @@ public class PersonaMetricsService {
                         terms(STATUS, "publicationStatus.keyword"), weeks(weeks, range[1], CREATED_AT, null)))
                         .build()), 0, 0), RUNS);
 
-        final var feedback = buckets(search(INDEX_REFERENCE, range(INGESTED_AT, range),
+        final var feedback = buckets(search(INDEX_REFERENCE, feedbackQuery(range),
                 new TypeReference<ReviewFeedbackDocument>() { }, List.of(), List.<Aggregator>of(
                         FiltersAggregator.builder().name(FEEDBACK).filters(Map.of(FEEDBACK,
                                 term(PERSONA_ID_FIELD, personaId))).subAggregators(List.of(
                                 terms(ACCEPTANCE, ACCEPTANCE_STATUS_FIELD),
                                 TermsAggregator.builder().name(VERSIONS).field("personaVersion").size(MAX_TERMS)
                                         .subAggregator(terms(ACCEPTANCE, ACCEPTANCE_STATUS_FIELD)).build(),
-                                weeks(weeks, range[1], INGESTED_AT, terms(ACCEPTANCE, ACCEPTANCE_STATUS_FIELD))))
+                                weeks(weeks, range[1], FIELD_NOTE_CREATED_AT, terms(ACCEPTANCE, ACCEPTANCE_STATUS_FIELD))))
                                 .build()), 0, 0), FEEDBACK).get(FEEDBACK);
 
         final var comments = buckets(search(SearchIndexReferences.COMMENTS, BoolQuery.builder()
@@ -164,13 +166,10 @@ public class PersonaMetricsService {
                                 BoolQuery.builder().mustNot(hasPersona).build())).subAggregator(posted).build()))
                         .build()), 0, 0), RUNS);
 
-        final var arnold = BoolQuery.builder().shouldClauses(List.of(
-                term("origin.keyword", ReviewFeedbackDocument.ORIGIN_ARNOLD),
-                FieldExistsQuery.builder().field("analysisRunId").build())).minimumMatch("1").build();
         final var feedbackFilters = new LinkedHashMap<String, Query>();
         feedbackFilters.put(PERSONAS, hasPersona);
-        feedbackFilters.put(GENERAL, BoolQuery.builder().filterClauses(List.of(arnold)).mustNot(hasPersona).build());
-        final var feedback = buckets(search(INDEX_REFERENCE, range(INGESTED_AT, range),
+        feedbackFilters.put(GENERAL, BoolQuery.builder().mustNot(hasPersona).build());
+        final var feedback = buckets(search(INDEX_REFERENCE, feedbackQuery(range),
                 new TypeReference<ReviewFeedbackDocument>() { }, List.of(), List.<Aggregator>of(
                         FiltersAggregator.builder().name(FEEDBACK).filters(feedbackFilters).subAggregators(List.of(
                                 TermsAggregator.builder().name(PERSONAS).field(PERSONA_ID_FIELD).size(MAX_TERMS)
@@ -269,6 +268,12 @@ public class PersonaMetricsService {
         return BoolQuery.builder().filterClauses(List.of(rangeQuery(field, range))).build();
     }
 
+    private static Query feedbackQuery(final long[] range) {
+        final var clauses = new ArrayList<>(inlineFeedbackClauses(range[0], range[1]));
+        clauses.add(arnoldFeedback());
+        return BoolQuery.builder().filterClauses(clauses).build();
+    }
+
     private static Query rangeQuery(final String field, final long[] range) {
         return RangeQuery.builder().field(field).from(range[0]).to(range[1]).includeUpper(false).build();
     }
@@ -300,7 +305,7 @@ public class PersonaMetricsService {
         }
     }
 
-    private static boolean indexMissing(final Throwable error) {
+    static boolean indexMissing(final Throwable error) {
         for (var cause = error; cause != null; cause = cause.getCause()) {
             if (cause.getMessage() != null && cause.getMessage().contains("index_not_found_exception")) {
                 return true;

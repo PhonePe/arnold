@@ -25,8 +25,8 @@ import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Tabs } from '@/components/ui/Tabs';
 import { fetchReviewFeedbackMetrics } from '@/lib/api';
 import { barHeight } from '@/lib/bar-height';
+import { metricDateRange, metricTimestampRange } from '@/lib/metrics-date-range.mjs';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const PRESETS = [
   { key: '7', label: '7d' },
   { key: '30', label: '30d' },
@@ -49,7 +49,6 @@ const FOCUS = [
   { key: 'useful', label: 'Useful', swatch: 'bg-ok' },
   { key: 'notUseful', label: 'Not useful', swatch: 'bg-bad' },
 ];
-const IST_OFFSET_MS = 330 * 60 * 1000;
 const STATUSES = [
   { key: 'applied', label: 'Applied', swatch: 'bg-ok', color: 'var(--ok)' },
   { key: 'partially_applied', label: 'Partially applied', swatch: 'bg-warn', color: 'var(--warn)' },
@@ -153,17 +152,9 @@ const EMPTY_OPTIONS = Object.fromEntries(FILTER_FIELDS.filter((field) => field.o
 
 const selectClass = 'h-9 min-w-0 border border-border bg-surface px-3 text-[12px] text-fg focus-visible:border-accent focus-visible:outline-none';
 const percent = (value) => value == null ? '—' : `${value.toFixed(1)}%`;
-// Dates are IST calendar days; review feedback is recorded on IST machines.
-const toDateInput = (millis) => new Date(millis + IST_OFFSET_MS).toISOString().slice(0, 10);
-const istMidnight = (date) => Date.parse(`${date}T00:00:00+05:30`);
 
 function share(count, total) {
   return total ? (count / total) * 100 : 0;
-}
-
-function rangeFor(days) {
-  const now = Date.now();
-  return { from: toDateInput(now - (Number(days) - 1) * DAY_MS), to: toDateInput(now) };
 }
 
 function Legend({ series }) {
@@ -531,7 +522,7 @@ function ActivityMetrics({ runs, groupRuns, smartDiffs, engagement }) {
   );
 }
 
-function Comparison({ metrics, series = ORIGINS }) {
+function Comparison({ metrics, series = ORIGINS, showPersonaMetrics = false }) {
   const stats = [
     { label: 'Average score', value: (group) => group.score.average == null ? '—' : group.score.average.toFixed(2) },
     {
@@ -539,6 +530,14 @@ function Comparison({ metrics, series = ORIGINS }) {
       value: (group) => percent(group.total ? share(group.suggestion.with_suggestion || 0, group.total) : null),
     },
   ];
+  if (showPersonaMetrics) stats.push(
+    { label: 'Comments with feedback', value: (group) => group.total.toLocaleString() },
+    { label: 'Accepted', value: ({ acceptance, total }) => {
+      const actionable = total - (acceptance.not_applicable || 0);
+      const accepted = (acceptance.applied || 0) + (acceptance.partially_applied || 0);
+      return percent(actionable > 0 ? accepted * 100 / actionable : null);
+    } },
+  );
   return (
     <section className="border border-border bg-surface">
       <div className="grid gap-px bg-border sm:grid-cols-2">
@@ -608,7 +607,7 @@ function WeeklyChart({ series, data, title, detail, value, format }) {
 export function ReviewMetricsPanel({ className = '', ...props }) {
   const [tab, setTab] = useState('usage');
   const [preset, setPreset] = useState('30');
-  const [range, setRange] = useState(() => rangeFor(30));
+  const [range, setRange] = useState(() => metricDateRange(30));
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [options, setOptions] = useState(EMPTY_OPTIONS);
   const [metrics, setMetrics] = useState(null);
@@ -619,8 +618,7 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
   useEffect(() => {
     const controller = new AbortController();
     fetchReviewFeedbackMetrics({
-      from: istMidnight(range.from),
-      to: istMidnight(range.to) + DAY_MS,
+      ...metricTimestampRange(range),
       filters,
       signal: controller.signal,
     }).then((response) => {
@@ -654,7 +652,7 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
           activeKey={preset}
           onTabChange={(key) => {
             setPreset(key);
-            setRangeLoading(rangeFor(key));
+            setRangeLoading(metricDateRange(key));
           }}
         />
         <label className="flex flex-col gap-1 font-mono text-[10px] uppercase tracking-[0.1em] text-faint">
@@ -736,10 +734,10 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
 
           <SectionHeading
             title="Review personas vs general Arnold"
-            detail="Arnold comments with recorded feedback, split by whether a review persona raised them."
+            detail="Inline Arnold comments posted in the selected IST dates with recorded feedback. Accepted includes applied and partially applied outcomes and excludes not applicable from the denominator."
             series={PERSONA_SPLIT}
           />
-          <Comparison metrics={metrics.personaSplit} series={PERSONA_SPLIT} />
+          <Comparison metrics={metrics.personaSplit} series={PERSONA_SPLIT} showPersonaMetrics />
           <WeeklyStatus metrics={metrics.personaSplit} series={PERSONA_SPLIT} />
 
           <SectionHeading
