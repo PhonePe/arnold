@@ -16,6 +16,7 @@
 
 package com.phonepe.arnold.core.services;
 
+import com.phonepe.arnold.core.services.AnalysisExecutionService.PreparedSelection;
 import java.util.Map;
 
 /**
@@ -28,6 +29,10 @@ public interface RunnerDispatcher {
      * @return the job id assigned by the runner mode
      */
     long submit(Map<String, String> variables);
+
+    default long submit(final Map<String, String> variables, final PreparedSelection selection) {
+        return submit(variables);
+    }
 
     /**
      * @return a web URL for the job, or null when unavailable

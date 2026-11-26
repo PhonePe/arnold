@@ -32,6 +32,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -62,7 +63,7 @@ class ClioAnalysisDispatcherTest {
         final var pipelineId = dispatcher.dispatch("gitlab:42:12", "run-1", "improve",
                 "https://docs.example/rfc", java.util.List.of("ACME-123", "ACME-456"),
                 "Focus on retry behavior.", List.of(new ReviewPersonaSnapshot("netra", "Netra",
-                        "Check security.", 1)));
+                        "Check security.", 1)), null);
 
         assertEquals(99L, pipelineId);
         verify(gitLabClient).submit(eq(Map.of(
@@ -86,7 +87,7 @@ class ClioAnalysisDispatcherTest {
 
         dispatcher.dispatch("gitlab:42:12", "run-1", "improve", null, List.of(), null,
                 List.of(new ReviewPersonaSnapshot("netra", "Netra", "Check security.", 3),
-                        new ReviewPersonaSnapshot("sai", "Sai", "Check bugs.", 1)));
+                        new ReviewPersonaSnapshot("sai", "Sai", "Check bugs.", 1)), null);
 
         verify(gitLabClient).submit(eq(Map.of(
                 "WORKFLOW", "improve",
@@ -101,6 +102,6 @@ class ClioAnalysisDispatcherTest {
     void testDispatch_shouldRejectUnsupportedPersona_whenPersonaIsNotImprove() {
         assertThrows(RuntimeException.class,
                 () -> dispatcher.dispatch("gitlab:42:12", "run-1", "security", null, java.util.List.of(), null,
-                        List.of()));
+                        List.of(), null));
     }
 }

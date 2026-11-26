@@ -26,9 +26,11 @@ import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
 import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
 import com.phonepe.arnold.core.provider.VersionControlProvider;
 import com.phonepe.arnold.core.provider.VersionControlProviders;
+import com.phonepe.arnold.core.services.AnalysisExecutionService.PreparedSelection;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeChangeRequestStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeReviewProgressStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeSmartDiffStore;
+import com.phonepe.arnold.models.analysis.ExecutionOptions;
 import com.phonepe.arnold.models.mergerequest.MergeRequestResponse;
 import com.phonepe.arnold.models.mergerequest.MergeRequestReviewResponse;
 import com.phonepe.arnold.models.mergerequest.ReviewerStatusResponse;
@@ -56,6 +58,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -270,14 +273,18 @@ class ChangeRequestServiceImplTest {
         @Test
         void testRequestSmartDiff_shouldCreateQueuedRecord_whenRecordIsMissing() {
             when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.empty());
+            final var selection = new ExecutionOptions("opencode", "openai/approved");
+            final var prepared = mock(PreparedSelection.class);
+            when(executions.prepareSelection("user-1", selection)).thenReturn(prepared);
 
             final var result = service.requestSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L,
-                    SmartDiffRequest.builder().headSha(headSha).build(), "user-1");
+                    SmartDiffRequest.builder().headSha(headSha).execution(selection).build(), "user-1");
 
             assertEquals("queued", result.status());
+            verify(executions).prepareSelection("user-1", selection);
             verify(smartDiffStore).create(argThat(record -> id.equals(record.id()) && record.updatedAt() > 0));
             verify(pipelines).submit(argThat(vars -> "user-1".equals(vars.get("ARNOLD_COPILOT_OWNER"))
-                    && headSha.equals(vars.get("EXPECTED_HEAD_SHA")) && "smart_diff".equals(vars.get("WORKFLOW"))));
+                    && headSha.equals(vars.get("EXPECTED_HEAD_SHA")) && "smart_diff".equals(vars.get("WORKFLOW"))), same(prepared));
         }
 
         @Test
@@ -309,7 +316,7 @@ class ChangeRequestServiceImplTest {
                     SmartDiffRequest.builder().headSha(headSha).build(), "user-1"));
 
             assertEquals(ArnoldErrorCode.CONFLICT_ERROR, error.getErrorCode());
-            verifyNoInteractions(smartDiffStore);
+            verifyNoInteractions(smartDiffStore, executions, pipelines);
         }
 
         @Test
@@ -349,7 +356,7 @@ class ChangeRequestServiceImplTest {
         }
 
         @Test
-        void testRequestSmartDiff_shouldReturnStoredRecord_whenRequestIsAlreadyCompleted() {
+        void testRequestSmartDiff_shouldReuseCompletedRecordWithoutModelSelection() {
             final var completed = new SmartDiffRecord(id, headSha, executionId, "completed",
                     "Review the API first.", groups(), 1234L, null, "completed", 2, "user-1", null);
             when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.of(Versioned.of(completed, 2L)));
@@ -360,6 +367,35 @@ class ChangeRequestServiceImplTest {
             assertEquals("completed", result.status());
             assertEquals(groups(), result.groups());
             assertEquals("completed", result.commentAssessmentStatus());
+            verifyNoInteractions(executions, pipelines);
+        }
+
+        @Test
+        void testRequestSmartDiff_shouldRejectNewGenerationWithoutModelSelection() {
+            when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.empty());
+            when(executions.prepareSelection("user-1", null))
+                    .thenThrow(ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build());
+
+            assertEquals(ArnoldErrorCode.WRONG_INPUT_ERROR, assertThrows(ArnoldError.class, () -> service.requestSmartDiff(
+                    VersionControlProviderType.GITLAB, 10L, 12L, SmartDiffRequest.builder().headSha(headSha).build(), "user-1")).getErrorCode());
+            verify(smartDiffStore, never()).create(any());
+            verifyNoInteractions(pipelines);
+        }
+
+        @Test
+        void testRequestSmartDiff_shouldReusePreparedSelectionAfterCreateRace() {
+            final var selection = new ExecutionOptions("opencode", "openai/approved");
+            final var prepared = mock(PreparedSelection.class);
+            when(executions.prepareSelection("user-1", selection)).thenReturn(prepared);
+            when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.empty());
+            doThrow(new ConcurrentUpdateException("create raced")).doNothing().when(smartDiffStore).create(any());
+
+            final var result = service.requestSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L,
+                    SmartDiffRequest.builder().headSha(headSha).execution(selection).build(), "user-1");
+
+            assertEquals("queued", result.status());
+            verify(executions).prepareSelection("user-1", selection);
+            verify(pipelines).submit(any(), same(prepared));
         }
 
         @Test
@@ -388,7 +424,7 @@ class ChangeRequestServiceImplTest {
                     SmartDiffRequest.builder().headSha(headSha).regenerate(true).build(), "user-1");
 
             assertEquals("running", result.status());
-            verifyNoInteractions(pipelines);
+            verifyNoInteractions(executions, pipelines);
         }
 
         @Test

@@ -16,11 +16,15 @@
 
 package com.phonepe.arnold.core.storage.aerospike;
 
+import com.aerospike.client.AerospikeException;
 import com.aerospike.client.IAerospikeClient;
+import com.aerospike.client.ResultCode;
+import com.aerospike.client.policy.RecordExistsAction;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.livetheoogway.crudstore.aerospike.AerospikeStore;
 import com.livetheoogway.crudstore.aerospike.DefaultErrorHandler;
 import com.livetheoogway.crudstore.aerospike.NamespaceSet;
+import com.livetheoogway.crudstore.core.ConcurrentUpdateException;
 import com.phonepe.arnold.core.guice.bindings.AerospikeSets;
 import com.phonepe.arnold.core.model.cluster.ClusterControlRecord;
 import com.phonepe.arnold.core.storage.ClusterControlStore;
@@ -39,6 +43,7 @@ public class AerospikeClusterControlStore extends AerospikeStore<ClusterControlR
                                         final ObjectMapper mapper) {
         super(client, set, mapper, ClusterControlRecord.class, new DefaultErrorHandler<>(),
                 INDEX_DISABLED_STORE_SETTING);
+        createPolicy.recordExistsAction = RecordExistsAction.CREATE_ONLY;
     }
 
     @Override
@@ -49,5 +54,18 @@ public class AerospikeClusterControlStore extends AerospikeStore<ClusterControlR
     @Override
     public void update(final ClusterControlRecord record, final Object expectedVersion) {
         checkAndUpdate(record, (Long) expectedVersion);
+    }
+
+    @Override
+    public void create(final ClusterControlRecord record) {
+        try {
+            super.create(record);
+        } catch (RuntimeException failure) {
+            final var cause = failure instanceof AerospikeException ? failure : failure.getCause();
+            if (cause instanceof AerospikeException error && error.getResultCode() == ResultCode.KEY_EXISTS_ERROR) {
+                throw new ConcurrentUpdateException("Cluster control record already exists");
+            }
+            throw failure;
+        }
     }
 }

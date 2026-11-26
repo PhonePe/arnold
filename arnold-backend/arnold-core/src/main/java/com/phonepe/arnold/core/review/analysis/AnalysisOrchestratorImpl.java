@@ -33,6 +33,7 @@ import com.phonepe.arnold.core.model.review.ReviewEventPayload;
 import com.phonepe.arnold.core.model.review.ReviewState;
 import com.phonepe.arnold.core.model.review.ReviewStateData;
 import com.phonepe.arnold.core.services.AnalysisDispatcher;
+import com.phonepe.arnold.core.services.AnalysisExecutionService;
 import com.phonepe.arnold.core.statemachine.StateMachine;
 import com.phonepe.arnold.core.statemachine.TransitionEvent;
 import com.phonepe.arnold.core.services.impl.ProjectionQueue;
@@ -63,6 +64,7 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
 
     private final AerospikeAnalysisRunStore runStore;
     private final AnalysisDispatcher dispatcher;
+    private final AnalysisExecutionService executions;
     private final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine;
     private final ArnoldSignalPublisher signals;
     private final ProjectionQueue projections;
@@ -70,11 +72,13 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
     @Inject
     public AnalysisOrchestratorImpl(final AerospikeAnalysisRunStore runStore,
                                     final AnalysisDispatcher dispatcher,
+                                    final AnalysisExecutionService executions,
                                     final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine,
                                     final ArnoldSignalPublisher signals,
                                     final ProjectionQueue projections) {
         this.runStore = runStore;
         this.dispatcher = dispatcher;
+        this.executions = executions;
         this.stateMachine = stateMachine;
         this.signals = signals;
         this.projections = projections;
@@ -97,16 +101,17 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
         if (existing.isPresent()) {
             return existing.get().id();
         }
+        final var selection = executions.prepareSelection(request.invokedBy(), request.execution());
         final var now = System.currentTimeMillis();
         final var run = new AnalysisRun(UUID.randomUUID().toString(), mrId, request.personaIds(), request.invokedBy(),
                 RUNNING, java.util.Map.of(), null, null, request.reviewPersonas(), request.requestFingerprint(), now,
                 now, request.execution());
         runStore.create(run);
         project(run);
+        final long pipelineId;
         try {
-            final var pipelineId = dispatcher.dispatch(mrId, run.id(), request.personaIds().get(0), request.rfcUrl(),
-                    request.jiraTickets(), request.reviewContext(), request.reviewPersonas());
-            updateDispatch(run.id(), pipelineId, null);
+            pipelineId = dispatcher.dispatch(mrId, run.id(), request.personaIds().get(0), request.rfcUrl(),
+                    request.jiraTickets(), request.reviewContext(), request.reviewPersonas(), selection);
         } catch (RuntimeException error) {
             updateDispatch(run.id(), null, "Could not start the Improve runner job");
             if (error instanceof ArnoldError) {
@@ -114,6 +119,7 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
             }
             throw ArnoldError.raise(ArnoldErrorCode.ANALYSIS_DISPATCH_FAILED).cause(error).build();
         }
+        updateDispatch(run.id(), pipelineId, null);
         return run.id();
     }
 

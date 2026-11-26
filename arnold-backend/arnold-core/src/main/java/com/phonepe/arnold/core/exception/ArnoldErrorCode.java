@@ -46,6 +46,7 @@ public enum ArnoldErrorCode {
     ANALYSIS_IN_PROGRESS(3004, "An analysis is already running. Wait for it to finish before starting another.",
             Response.Status.CONFLICT),
     ANALYSIS_NOT_ALLOWED(3005, Messages.REASON, Response.Status.CONFLICT),
+    INVALID_EXECUTION_SELECTION(3006, Messages.REASON, Response.Status.BAD_REQUEST),
 
     /* 4xxx for client errors */
     CLIENT_FAILURE(4000, "Failed to call client", Response.Status.INTERNAL_SERVER_ERROR),

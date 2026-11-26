@@ -16,7 +16,9 @@
 
 package com.phonepe.arnold.core.services.impl;
 import com.phonepe.arnold.core.services.RunnerDispatcher;
+import com.phonepe.arnold.core.services.AnalysisExecutionService.PreparedSelection;
 import com.livetheoogway.crudstore.core.ConcurrentUpdateException;
+import com.livetheoogway.crudstore.core.Versioned;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
@@ -240,7 +242,6 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
     public SmartDiffResponse requestSmartDiff(final VersionControlProviderType provider, final long projectId, final long iid, final SmartDiffRequest request,
                                               final String userId) {
         final var id = SmartDiffRecord.key(provider, projectId, iid, request.getHeadSha());
-        executions.validate(userId, request.getExecution());
         final var vcs = providers.get(provider);
         final var stored = mergeRequestStore.get(ChangeRequestRecord.key(provider,
                         Long.toString(projectId), iid))
@@ -251,42 +252,35 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
             throw ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build();
         }
         synchronize(toRecord(live));
+        PreparedSelection selection = null;
+        boolean prepared = false;
         for (var attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt++) {
-            final var response = attemptSmartDiff(provider, live, projectId, iid, request, userId, id);
-            if (response.isPresent()) {
-                return response.get();
+            final var current = smartDiffStore.getWithVersion(id);
+            if (current.isPresent()) {
+                final var value = current.get().value();
+                final var regenerate = request.isRegenerate() && COMPLETED.equals(value.status());
+                if (!regenerate && !FAILED.equals(value.status()) && !isStale(value)) {
+                    return toResponse(value);
+                }
             }
+            if (!prepared) {
+                selection = executions.prepareSelection(userId, request.getExecution());
+                prepared = true;
+            }
+            final var queued = queued(id, request.getHeadSha(), userId, request.getExecution());
+            try {
+                if (current.isEmpty()) smartDiffStore.create(queued);
+                else smartDiffStore.checkAndUpdate(queued, current.get().version());
+            } catch (ConcurrentUpdateException conflict) {
+                continue;
+            } catch (RuntimeException failure) {
+                if (current.isEmpty()) continue;
+                throw failure;
+            }
+            projectSmartDiff(queued);
+            return dispatch(provider, live.webUrl(), projectId, iid, queued, userId, selection);
         }
         throw ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build();
-    }
-
-    private Optional<SmartDiffResponse> attemptSmartDiff(final VersionControlProviderType provider,
-                                                         final MergeRequestResponse live, final long projectId,
-                                                         final long iid, final SmartDiffRequest request,
-                                                         final String userId, final String id) {
-        final var current = smartDiffStore.getWithVersion(id);
-        final var queued = queued(id, request.getHeadSha(), userId, request.getExecution());
-        if (current.isEmpty()) {
-            try {
-                smartDiffStore.create(queued);
-            } catch (RuntimeException createRace) {
-                return Optional.empty();
-            }
-            projectSmartDiff(queued);
-            return Optional.of(dispatch(provider, live.webUrl(), projectId, iid, queued, userId));
-        }
-        final var value = current.get().value();
-        final var regenerate = request.isRegenerate() && COMPLETED.equals(value.status());
-        if (!regenerate && !FAILED.equals(value.status()) && !isStale(value)) {
-            return Optional.of(toResponse(value));
-        }
-        try {
-            smartDiffStore.checkAndUpdate(queued, current.get().version());
-            projectSmartDiff(queued);
-            return Optional.of(dispatch(provider, live.webUrl(), projectId, iid, queued, userId));
-        } catch (ConcurrentUpdateException conflict) {
-            return Optional.empty();
-        }
     }
 
     @Override
@@ -529,14 +523,16 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
 
     private SmartDiffResponse dispatch(final VersionControlProviderType provider, final String mergeRequestUrl,
                                        final long projectId, final long iid,
-                                       final SmartDiffRecord queued, final String userId) {
+                                       final SmartDiffRecord queued, final String userId,
+                                       final PreparedSelection selection) {
         final long pipelineId;
         try {
-            pipelineId = pipelines.submit(Map.of("WORKFLOW", SMART_DIFF, "PROVIDER", provider.name(),
+            final var variables = Map.of("WORKFLOW", SMART_DIFF, "PROVIDER", provider.name(),
                     "MR_URL", mergeRequestUrl,
                     "PROJECT_ID", Long.toString(projectId), "MR_IID", Long.toString(iid),
                     "EXPECTED_HEAD_SHA", queued.headSha(), "EXECUTION_ID", queued.executionId(),
-                    "ARNOLD_COPILOT_OWNER", userId));
+                    "ARNOLD_COPILOT_OWNER", userId);
+            pipelineId = selection == null ? pipelines.submit(variables) : pipelines.submit(variables, selection);
         } catch (RuntimeException failure) {
             return failDispatch(queued);
         }

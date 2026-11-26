@@ -13,6 +13,12 @@
 - The current sync leader (backend instance) and its lease.
 - Repository sync status, with a manual trigger.
 
+### Execution models
+
+Approve which Copilot and OpenCode models users can select for analysis and Smart Diff, or disable a harness
+while keeping its approvals. New models are not enabled automatically. Copilot users must also connect their own
+account and have access to the approved model. OpenCode uses the deployment's configured model catalog.
+
 ### Review metrics
 
 Needs [Elasticsearch](../setup/storage.md#elasticsearch-optional). Measures whether AI findings are useful:

@@ -635,7 +635,15 @@ export function disconnectCopilot() {
 }
 
 export function fetchAnalysisExecutionOptions(options = {}) {
-  return request('/analysis-execution/v1', options);
+  return request('/analysis-execution/v1', { ...options, cache: 'no-store' });
+}
+
+export function fetchExecutionModelSettings(options = {}) {
+  return request('/admin/v1/execution-models', { ...options, cache: 'no-store' });
+}
+
+export function saveExecutionModelPolicy(policy, revision) {
+  return request('/admin/v1/execution-models', { method: 'PUT', body: jsonBody({ ...policy, revision }) });
 }
 
 /** True when the Arnold backend could not be reached (still starting, restarting or down) rather than rejecting the request. */

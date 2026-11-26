@@ -152,3 +152,18 @@ test('any 401 carrying the reconnect signal opens the reconnect flow for that pr
     assert.equal(replaced.length, redirects, JSON.stringify(body));
   }
 });
+
+test('model policy writes send the loaded revision and return the saved revision', async () => {
+  const policy = { copilot: { disabled: false, enabledModels: ['other-account-model'] }, opencode: { disabled: false, enabledModels: [] } };
+  const context = vm.createContext({
+    Headers,
+    fetch: async (url, options) => {
+      assert.equal(url, '/api/admin/v1/execution-models');
+      assert.equal(options.method, 'PUT');
+      assert.deepEqual(JSON.parse(options.body), { ...policy, revision: 'loaded' });
+      return Response.json({ success: true, response: { policy, revision: 'saved' } });
+    },
+  });
+  vm.runInContext(`${errorSource}\n${source}\nglobalThis.save = saveExecutionModelPolicy;`, context);
+  assert.deepEqual(await context.save(policy, 'loaded'), { policy, revision: 'saved' });
+});

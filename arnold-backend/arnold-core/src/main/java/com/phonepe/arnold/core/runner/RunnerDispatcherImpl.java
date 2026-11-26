@@ -17,6 +17,7 @@
 package com.phonepe.arnold.core.runner;
 
 import com.phonepe.arnold.core.provider.github.GitHubIntegration;
+import com.phonepe.arnold.core.services.AnalysisExecutionService.PreparedSelection;
 import com.phonepe.arnold.core.services.RunnerDispatcher;
 import com.phonepe.arnold.core.services.copilot.CopilotExecutionService;
 import lombok.extern.slf4j.Slf4j;
@@ -53,7 +54,13 @@ public class RunnerDispatcherImpl implements RunnerDispatcher {
 
     @Override
     public long submit(final Map<String, String> original) {
-        final var variables = new HashMap<>(copilot.pipelineVariables(original));
+        return submit(original, null);
+    }
+
+    @Override
+    public long submit(final Map<String, String> original, final PreparedSelection selection) {
+        final var variables = new HashMap<>(selection == null
+                ? copilot.pipelineVariables(original) : copilot.pipelineVariables(original, selection));
         addGitHubToken(variables);
         try {
             return backends.get().submit(variables);

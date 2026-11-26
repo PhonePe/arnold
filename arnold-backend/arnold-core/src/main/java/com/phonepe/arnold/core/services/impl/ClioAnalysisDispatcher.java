@@ -23,6 +23,7 @@ import com.phonepe.arnold.core.config.AnalysisConfiguration.PersonaDelivery;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.services.AnalysisDispatcher;
+import com.phonepe.arnold.core.services.AnalysisExecutionService.PreparedSelection;
 import com.phonepe.arnold.core.services.RunnerDispatcher;
 import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeChangeRequestStore;
@@ -58,7 +59,7 @@ public class ClioAnalysisDispatcher implements AnalysisDispatcher {
     @Override
     public long dispatch(final String mergeRequestId, final String runId, final String personaId, final String rfcUrl,
                          final List<String> jiraTickets, final String reviewContext,
-                         final List<ReviewPersonaSnapshot> reviewPersonas) {
+                         final List<ReviewPersonaSnapshot> reviewPersonas, final PreparedSelection selection) {
         if (!"improve".equals(personaId)) {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
         }
@@ -89,6 +90,6 @@ public class ClioAnalysisDispatcher implements AnalysisDispatcher {
                 throw new IllegalStateException("Could not serialize review personas", error);
             }
         }
-        return gitLabClient.submit(variables);
+        return selection == null ? gitLabClient.submit(variables) : gitLabClient.submit(variables, selection);
     }
 }
