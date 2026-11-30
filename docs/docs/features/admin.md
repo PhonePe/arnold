@@ -29,8 +29,8 @@ Needs [Elasticsearch](../setup/storage.md#elasticsearch-optional). Measures whet
 - **suggestion usage**: how often suggested changes are applied;
 - AI vs human comments; persona vs general findings; weekly trends.
 
-Filter by project, persona, model, category, priority, comment type and outcome. Each chart lists the Elasticsearch
-fields it uses, so you can rebuild it in Kibana.
+**Effectiveness** filters feedback by project, persona, model, category and outcome. **Usage** filters analysis runs
+and Smart Diff by project and run status. Each chart lists the Elasticsearch fields it uses.
 
 ### Token usage
 

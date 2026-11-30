@@ -16,6 +16,8 @@
 
 package com.phonepe.arnold.models.admin;
 
+import lombok.Builder;
+
 import java.util.List;
 import java.util.Map;
 
@@ -25,9 +27,19 @@ import java.util.Map;
  * general (unattributed) feedback. Feedback is selected by when the inline comment was posted; weeks start on
  * Monday in IST.
  */
+@Builder
 public record ReviewFeedbackMetricsResponse(long from, long to, Origin arnold, Origin workflow,
                                             Authorship authorship, PersonaSplit personaSplit, Runs runs,
-                                            SmartDiffs smartDiffs, Engagement engagement, GroupRuns groupRuns) {
+                                            SmartDiffs smartDiffs, Engagement engagement, GroupRuns groupRuns,
+                                            Map<String, List<String>> filterOptions,
+                                            Map<String, String> usageProjectPaths) {
+
+    public ReviewFeedbackMetricsResponse(long from, long to, Origin arnold, Origin workflow,
+                                         Authorship authorship, PersonaSplit personaSplit, Runs runs,
+                                         SmartDiffs smartDiffs, Engagement engagement, GroupRuns groupRuns) {
+        this(from, to, arnold, workflow, authorship, personaSplit, runs, smartDiffs, engagement, groupRuns,
+                Map.of(), Map.of());
+    }
 
     /**
      * Smart diffs requested in the range. {@code status} counts them by stored status
@@ -92,7 +104,11 @@ public record ReviewFeedbackMetricsResponse(long from, long to, Origin arnold, O
     /**
      * Review feedback on comments by {@code aiAuthor} is AI; feedback on every other reviewer's comments is human.
      */
-    public record Authorship(String aiAuthor, Origin ai, Origin human) {
+    public record Authorship(String aiAuthor, Authors ai, Authors human) {
+    }
+
+    public record Authors(long total, long resolvable, long resolved, Double resolutionRate, long mergeRequests,
+                          long byMergeRequestAuthor, List<CommentWeek> weekly, Origin feedback) {
     }
 
     public record CommentWeek(String weekStart, long total) {

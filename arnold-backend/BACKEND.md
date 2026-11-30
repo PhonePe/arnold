@@ -147,12 +147,28 @@ Deploy the backend before a runner that sends new callback fields: usage records
   `ReviewFeedbackDocument` (id `projectId:mrId:noteId`), enriched via `ScmMetadataService`.
 - Notes written by Arnold end with a hidden `<!-- arnold -->` marker. `origin` is `arnold` when the feedback has an
   `analysis_run_id` or the note has the marker, otherwise `workflow`. Legacy documents without `origin` are classified
-  by `origin.keyword:arnold OR _exists_:analysisRunId`.
-- `GET /admin/v1/metrics/review-feedback` (superadmin, max 366 days): acceptance, score, breakdowns and weekly trends
-  per origin, a persona/general split, and AI vs human authorship over `arnold.comments`. Only merged MRs count.
+  by `origin.keyword:arnold OR _exists_:analysisRunId`. Older notes missing both fields are not attributed to
+  Arnold unless re-ingested with attribution.
+- `GET /admin/v1/metrics/review-feedback` (superadmin, max 366 days) defaults to `view=ALL`. Pass
+  `view=EFFECTIVENESS` for inline feedback by note date (`from` and `to` in epoch milliseconds). Exact-match
+  filters are `project`, `model`, `personaId`, `status`, `priority`, `commentType`, `category` and `hasSuggestion`.
+  Each facet is computed with the other selected filters applied. Comment resolution is measured separately over
+  published, resolvable comments on merged changes.
+- Pass `view=USAGE` for run and reviewer activity. `usageRepositoryId` filters single runs, Smart Diff and reviewer
+  focus; `usageStatus` filters single and group runs and Smart Diff. Set `includeUsageOptions=false` if the client
+  already has the project and status options for the same dates.
 - `GET /admin/v1/metrics/token-usage` (superadmin, max 90 days): per-flow and per-model token totals from the job
   ledger (`flowJobUsageSet`). `cacheReadTokens` is a subset of `inputTokens`.
 - `GET /personas/v1/{personaId}/metrics` and `/personas/v1/metrics/summary`: per-persona runs, findings and acceptance.
+
+#### Optional data repairs
+
+These `superadmin` endpoints default to dry-run and never run automatically. Validate a bounded batch before
+enabling writes:
+
+- `PUT /housekeeping/v1/backfill/source-model` with JSON `{"dryRun":true,"recordedModel":"<incorrect-model>","limit":1000}`
+  previews corrections to Copilot feedback attributed to the wrong model. It uses the analysis run's recorded
+  selection, skips missing or unchanged selections, and writes only when `dryRun` is `false`.
 
 ### GitHub Copilot
 

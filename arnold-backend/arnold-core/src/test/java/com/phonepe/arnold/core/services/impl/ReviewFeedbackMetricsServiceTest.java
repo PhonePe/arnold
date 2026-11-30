@@ -27,16 +27,18 @@ import com.phonepe.columbus.search.query.Query;
 import com.phonepe.columbus.search.query.compound.BoolQuery;
 import com.phonepe.columbus.search.query.term.RangeQuery;
 import com.phonepe.columbus.search.query.term.TermQuery;
-import com.phonepe.columbus.search.query.term.TermsQuery;
 import com.phonepe.columbus.storage.models.result.SearchResult;
 import com.phonepe.arnold.core.elastic.ESStorageManager;
 import com.phonepe.arnold.core.elastic.SearchIndexReferences;
 import com.phonepe.arnold.core.exception.ArnoldError;
+import com.phonepe.arnold.core.services.impl.ReviewFeedbackMetricsService.View;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument;
+import org.elasticsearch.ElasticsearchException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,11 +51,15 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 class ReviewFeedbackMetricsServiceTest {
     private static final long MONDAY = 1_767_551_400_000L; // 2026-01-05T00:00:00+05:30
@@ -88,7 +94,8 @@ class ReviewFeedbackMetricsServiceTest {
         origins.put("human", bucket(5, Map.of()));
         stub(origins);
 
-        final var response = service.metrics(MONDAY, MONDAY + 14 * ReviewFeedbackMetricsService.DAY_MS, Map.of());
+        final var response = service.metrics(MONDAY, MONDAY + 14 * ReviewFeedbackMetricsService.DAY_MS, Map.of(),
+                View.ALL);
 
         assertEquals(10, response.arnold().total());
         assertEquals(Map.of("applied", 5L, "partially_applied", 1L, "ignored", 2L, "not_applicable", 2L),
@@ -106,47 +113,156 @@ class ReviewFeedbackMetricsServiceTest {
         assertEquals(Map.of("applied", 3L, "ignored", 1L), response.personaSplit().persona().acceptance());
         assertEquals(0, response.personaSplit().general().total());
         assertEquals("arnold-bot", response.authorship().aiAuthor());
-        assertEquals(Map.of("applied", 8L), response.authorship().ai().acceptance());
-        assertEquals(5, response.authorship().human().total());
+        assertEquals(Map.of("applied", 8L), response.authorship().ai().feedback().acceptance());
+        assertEquals(5, response.authorship().human().feedback().total());
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void testMetrics_shouldRequestOriginFiltersWithSubAggregations() {
-        stub(Map.of());
+    void testMetrics_shouldFilterEachOptionByOtherSelectionsOnly() {
+        final var originResults = FiltersAggregation.builder().name("origin")
+                .buckets(Map.of("arnold", bucket(4, Map.of()))).build();
+        final SearchResult<Object> feedback = SearchResult.builder().aggregations(Map.of(
+                "matching", matching("matching", originResults),
+                "status", matching("status", terms("values", Map.of("applied", 4L, "ignored", 1L))),
+                "model", matching("model", terms("values", Map.of("gpt", 4L))),
+                "hasSuggestion", matching("hasSuggestion", terms("values", Map.of("1", 4L))))).build();
+        doReturn(feedback).when(storageManager).search(eq("CORE_REVIEWS"), any(), any(), anyList(), anyList(),
+                eq(0), eq(0));
 
         final var response = service.metrics(null, null,
-                Map.of("project", "arnold", "status", "applied", "hasSuggestion", true, "unknown", "x", "model", " "));
+                Map.of("project", "arnold", "status", "applied", "hasSuggestion", true, "unknown", "x", "model", " "),
+                View.EFFECTIVENESS);
 
         final ArgumentCaptor<List<Aggregator>> captor = ArgumentCaptor.forClass(List.class);
         final var query = ArgumentCaptor.forClass(Query.class);
         verify(storageManager).search(eq("CORE_REVIEWS"), query.capture(), any(), anyList(), captor.capture(), eq(0),
                 eq(0));
         final var clauses = ((BoolQuery) query.getValue()).getFilterClauses();
-        assertEquals(5, clauses.size());
-        assertTrue(clauses.stream().noneMatch(TermsQuery.class::isInstance));
-        assertTrue(clauses.contains(TermQuery.builder().field("acceptanceStatus.keyword").value("applied").build()));
-        assertTrue(clauses.contains(TermQuery.builder().field("hasSuggestion").value(true).build()));
+        assertEquals(2, clauses.size());
         assertTrue(clauses.stream().anyMatch(clause -> clause instanceof RangeQuery range
                 && "noteCreatedAt".equals(range.getField())));
-        verify(storageManager, never()).searchEntities(any(), any(), any(), anyList(), anyInt(), anyInt());
-        verify(storageManager, never()).search(eq(SearchIndexReferences.COMMENTS), any(), any(), anyList(), anyList(),
+        verify(storageManager).searchEntities(eq(SearchIndexReferences.CHANGE_REQUESTS), any(), any(), anyList(), anyInt(), anyInt());
+        verify(storageManager).search(eq(SearchIndexReferences.COMMENTS), any(), any(), anyList(), anyList(),
                 anyInt(), anyInt());
-        final var origin = (FiltersAggregator) captor.getValue().get(0);
+        final var status = TermQuery.builder().field("acceptanceStatus.keyword").value("applied").build();
+        final var suggestion = TermQuery.builder().field("hasSuggestion").value(true).build();
+        final var project = TermQuery.builder().field("project.projectName.keyword").value("arnold").build();
+        final var matching = (FiltersAggregator) captor.getValue().get(0);
+        assertEquals(3, matchingClauses(matching).size());
+        assertTrue(matchingClauses(matching).containsAll(List.of(project, status, suggestion)));
+        final var facets = captor.getValue().subList(1, captor.getValue().size()).stream()
+                .map(FiltersAggregator.class::cast).toList();
+        final var statusFacet = facets.stream().filter(facet -> "status".equals(facet.getName())).findFirst().orElseThrow();
+        final var modelFacet = facets.stream().filter(facet -> "model".equals(facet.getName())).findFirst().orElseThrow();
+        assertEquals(2, matchingClauses(statusFacet).size());
+        assertTrue(matchingClauses(statusFacet).containsAll(List.of(project, suggestion)));
+        assertEquals(matchingClauses(matching), matchingClauses(modelFacet));
+        final var origin = (FiltersAggregator) matching.getSubAggregators().get(0);
         assertEquals(List.of("arnold", "workflow", "ai", "human", "persona", "general"), List.copyOf(origin.getFilters().keySet()));
         final var workflow = (BoolQuery) origin.getFilters().get("workflow");
         assertEquals(List.of(TermQuery.builder().field("reviewer.username.keyword").value("arnold-bot").build()),
                 workflow.getFilterClauses());
         assertEquals(List.of(origin.getFilters().get("arnold")), workflow.getMustNotClauses());
         assertEquals(30 * ReviewFeedbackMetricsService.DAY_MS, response.to() - response.from());
-        assertEquals(0, response.arnold().total());
+        assertEquals(4, response.arnold().total());
+        assertEquals(List.of("applied", "ignored"), response.filterOptions().get("status").stream().sorted().toList());
+        assertEquals(List.of("gpt"), response.filterOptions().get("model"));
+        assertEquals(List.of("true"), response.filterOptions().get("hasSuggestion"));
+        assertNull(response.runs());
+        verifyNoMoreInteractions(storageManager);
+    }
+
+    @Test
+    void testMetrics_shouldScopeUsageFiltersToApplicableActivity() {
+        final var repository = TermQuery.builder().field("repositoryId.keyword").value("42").build();
+        final var status = TermQuery.builder().field("status.keyword").value("failed").build();
+        final SearchResult<Object> options = SearchResult.builder().aggregations(Map.of(
+                "usageRepositoryId", terms("usageRepositoryId", Map.of("42", 2L, "43", 1L, "44", 1L)),
+                "usageStatus", terms("usageStatus", Map.of("failed", 1L)))).build();
+        doReturn(options).when(storageManager).search(eq(SearchIndexReferences.ANALYSIS_RUNS), any(), any(),
+                anyList(), anyList(), eq(0), eq(0));
+        final SearchResult<Object> projects = SearchResult.builder().aggregations(Map.of(
+                "project", FiltersAggregation.builder().name("project").buckets(Map.of(
+                        "42", bucket(1, Map.of("projectPath", terms("projectPath", Map.of("team-a/api", 1L)))),
+                        "43", bucket(1, Map.of("projectPath", terms("projectPath", Map.of("team-b/api", 1L)))),
+                        "44", bucket(0, Map.of()))).build())).build();
+        doReturn(projects).when(storageManager).search(eq(SearchIndexReferences.CHANGE_REQUESTS), any(), any(),
+                anyList(), anyList(), eq(0), eq(0));
+
+        final var response = service.metrics(MONDAY, MONDAY + ReviewFeedbackMetricsService.WEEK_MS,
+                Map.of("usageRepositoryId", "42", "usageStatus", "failed"), View.USAGE);
+
+        assertNull(response.authorship());
+        verify(storageManager, never()).search(eq("CORE_REVIEWS"), any(), any(), anyList(), anyList(), anyInt(), anyInt());
+        assertEquals(List.of("42", "43", "44"),
+                response.filterOptions().get("usageRepositoryId").stream().sorted().toList());
+        assertEquals(Map.of("42", "team-a/api", "43", "team-b/api"), response.usageProjectPaths());
+        assertEquals(List.of("failed"), response.filterOptions().get("usageStatus"));
+        final var activities = ArgumentCaptor.forClass(Query.class);
+        verify(storageManager, times(5)).search(eq(SearchIndexReferences.ANALYSIS_RUNS), activities.capture(), any(),
+                anyList(), anyList(), eq(0), eq(0));
+        final var optionsQuery = (BoolQuery) activities.getAllValues().get(0);
+        assertEquals("1", optionsQuery.getMinimumMatch());
+        final var expectedDates = Map.of("analysis_run", "createdAt", "group_analysis_run", "createdAt",
+                "smart_diff", "requestedAt");
+        final var optionBranches = optionsQuery.getShouldClauses().stream()
+                .map(query -> ((BoolQuery) query).getFilterClauses()).toList();
+        assertEquals(3, optionBranches.size());
+        expectedDates.forEach((type, date) -> assertTrue(optionBranches.contains(List.of(
+                RangeQuery.builder().field(date).from(MONDAY).to(MONDAY + ReviewFeedbackMetricsService.WEEK_MS)
+                        .includeUpper(false).build(),
+                TermQuery.builder().field("type.keyword").value(type).build()))));
+        final var queries = activities.getAllValues().subList(1, 5).stream()
+                .map(query -> ((BoolQuery) query).getFilterClauses()).toList();
+        assertEquals(List.of(true, true, true, false), queries.stream().map(clauses -> clauses.contains(repository)).toList());
+        assertEquals(List.of(true, true, false, true), queries.stream().map(clauses -> clauses.contains(status)).toList());
+        final var engagement = ArgumentCaptor.forClass(Query.class);
+        verify(storageManager).search(eq(SearchIndexReferences.REVIEW_ENGAGEMENT), engagement.capture(), any(),
+                anyList(), anyList(), eq(0), eq(0));
+        assertEquals(List.of(repository), ((BoolQuery) engagement.getValue()).getFilterClauses().stream()
+                .filter(TermQuery.class::isInstance).toList());
+    }
+
+    @Test
+    void testMetrics_shouldSkipUsageOptionSearchesWhenClientAlreadyHasThem() {
+        final var response = service.metrics(MONDAY, MONDAY + ReviewFeedbackMetricsService.WEEK_MS,
+                Map.of("usageStatus", "failed"), View.USAGE, false);
+
+        assertEquals(Map.of(), response.filterOptions());
+        assertEquals(Map.of(), response.usageProjectPaths());
+        assertEquals(0, response.runs().total());
+        verify(storageManager, times(4)).search(eq(SearchIndexReferences.ANALYSIS_RUNS), any(), any(), anyList(),
+                anyList(), eq(0), eq(0));
+        verify(storageManager, never()).search(eq(SearchIndexReferences.CHANGE_REQUESTS), any(), any(), anyList(),
+                anyList(), eq(0), eq(0));
+    }
+
+    @Test
+    void testMetrics_shouldKeepUsageDataWhenProjectPathLookupFails() {
+        final SearchResult<Object> options = SearchResult.builder().aggregations(Map.of(
+                "usageRepositoryId", terms("usageRepositoryId", Map.of("42", 1L)),
+                "duration", stats("duration", 1, 2_000, 2_000))).build();
+        doReturn(options).when(storageManager).search(eq(SearchIndexReferences.ANALYSIS_RUNS), any(), any(), anyList(),
+                anyList(), eq(0), eq(0));
+        doAnswer(invocation -> { throw new IOException("connection reset"); })
+                .doThrow(new ElasticsearchException("lookup failed")).when(storageManager).search(
+                        eq(SearchIndexReferences.CHANGE_REQUESTS), any(), any(), anyList(), anyList(), eq(0), eq(0));
+
+        for (var attempt = 0; attempt < 2; attempt++) {
+            final var response = service.metrics(MONDAY, MONDAY + ReviewFeedbackMetricsService.WEEK_MS, Map.of(),
+                    View.USAGE);
+            assertEquals(List.of("42"), response.filterOptions().get("usageRepositoryId"));
+            assertEquals(Map.of(), response.usageProjectPaths());
+            assertEquals(1, response.runs().total());
+        }
     }
 
     @Test
     void testMetrics_shouldRejectInvalidRange() {
-        assertThrows(ArnoldError.class, () -> service.metrics(10L, 5L, Map.of()));
+        assertThrows(ArnoldError.class, () -> service.metrics(10L, 5L, Map.of(), View.ALL));
         assertThrows(ArnoldError.class, () -> service.metrics(0L, ReviewFeedbackMetricsService.MAX_RANGE_MS + 1,
-                Map.of()));
+                Map.of(), View.ALL));
     }
 
     @Test
@@ -164,8 +280,7 @@ class ReviewFeedbackMetricsServiceTest {
     }
 
     @Test
-    void testMetrics_shouldSummariseRunsDiffsAndFocusAreas() {
-        stub(Map.of());
+    void testMetrics_shouldSummariseRunsDiffsAndFocusRatingsWithoutFetchingTitles() {
         final SearchResult<Object> runs = SearchResult.builder().aggregations(Map.of(
                 "duration", stats("duration", 4, 2_000, 8_000),
                 "findings", stats("findings", 4, 0, 12),
@@ -190,7 +305,7 @@ class ReviewFeedbackMetricsServiceTest {
         doReturn(engagement).when(storageManager).search(eq(SearchIndexReferences.REVIEW_ENGAGEMENT), any(), any(),
                 anyList(), anyList(), anyInt(), anyInt());
 
-        final var response = service.metrics(MONDAY, MONDAY + ReviewFeedbackMetricsService.WEEK_MS, Map.of());
+        final var response = service.metrics(MONDAY, MONDAY + ReviewFeedbackMetricsService.WEEK_MS, Map.of(), View.USAGE);
 
         assertEquals(4, response.runs().total());
         assertEquals(2_000.0, response.runs().averageDurationMs());
@@ -204,11 +319,18 @@ class ReviewFeedbackMetricsServiceTest {
         assertEquals(5, response.engagement().reviewers());
         assertEquals(3, response.engagement().focusAreasGenerated());
         assertEquals(75.0, response.engagement().focusUsefulRate());
-        assertEquals(List.of("tests", "style", "naming"),
-                response.engagement().areas().stream().map(area -> area.area()).toList());
-        assertEquals(100.0, response.engagement().areas().get(0).usefulRate());
-        assertNull(response.engagement().areas().get(2).usefulRate());
         assertEquals(3, response.engagement().weekly().get(0).useful());
+        assertEquals(List.of(), response.engagement().areas());
+        verify(storageManager, never()).search(anyString(), any(), any(), anyList(),
+                argThat(aggregators -> aggregators.stream().map(Aggregator::getName)
+                        .anyMatch(List.of("areas", "usefulAreas", "notUsefulAreas")::contains)), eq(0), eq(0));
+
+        final var legacy = service.metrics(MONDAY, MONDAY + ReviewFeedbackMetricsService.WEEK_MS, Map.of(), View.ALL);
+        assertEquals(List.of("tests", "style", "naming"),
+                legacy.engagement().areas().stream().map(area -> area.area()).toList());
+        verify(storageManager).search(eq(SearchIndexReferences.REVIEW_ENGAGEMENT), any(), any(), anyList(),
+                argThat(aggregators -> aggregators.stream().anyMatch(agg -> "usefulAreas".equals(agg.getName()))),
+                eq(0), eq(0));
     }
 
     @Test
@@ -219,7 +341,7 @@ class ReviewFeedbackMetricsServiceTest {
         doReturn(runs).when(storageManager).search(eq(SearchIndexReferences.ANALYSIS_RUNS), any(), any(), anyList(),
                 anyList(), anyInt(), anyInt());
 
-        final var response = service.metrics(MONDAY, MONDAY + ReviewFeedbackMetricsService.WEEK_MS, Map.of());
+        final var response = service.metrics(MONDAY, MONDAY + ReviewFeedbackMetricsService.WEEK_MS, Map.of(), View.USAGE);
 
         assertNull(response.runs().averageDurationMs());
         assertNull(response.groupRuns().averageDurationMs());
@@ -235,6 +357,15 @@ class ReviewFeedbackMetricsServiceTest {
 
     private static FiltersAggregation.Bucket bucket(final long count, final Map<String, Aggregation> aggregations) {
         return FiltersAggregation.Bucket.builder().count(count).aggregations(aggregations).build();
+    }
+
+    private static FiltersAggregation matching(final String name, final Aggregation child) {
+        return FiltersAggregation.builder().name(name)
+                .buckets(Map.of("matching", bucket(4, Map.of(child.getName(), child)))).build();
+    }
+
+    private static List<Query> matchingClauses(final FiltersAggregator aggregator) {
+        return ((BoolQuery) aggregator.getFilters().get("matching")).getFilterClauses();
     }
 
     private static StatsAggregation stats(final String name, final long count, final double average, final double sum) {

@@ -66,9 +66,9 @@ const ARNOLD_FILTER = 'origin.keyword:arnold or _exists_:analysisRunId';
 const METRIC_CATALOG = [
   {
     key: 'aiShare', name: 'AI vs human comments', field: 'reviewer.username',
-    meaning: 'Comments with recorded feedback raised by cibot (AI) versus anyone else (human), with outcomes and categories per type.',
+    meaning: 'Inline comments with recorded feedback by the configured AI author versus everyone else, split by outcome.',
     chart: 'Stacked weekly columns of acceptance status per author type',
-    kibana: 'Filters reviewer.username.keyword:cibot / not reviewer.username.keyword:cibot · breakdown: terms acceptanceStatus.keyword',
+    kibana: 'Filters reviewer.username.keyword:<AI author> / not · breakdown: terms acceptanceStatus.keyword',
   },
   {
     key: 'volume', name: 'Comment volume', field: 'count, noteCreatedAt',
@@ -132,23 +132,25 @@ const METRIC_CATALOG = [
   },
 ];
 
-// `option` names the response breakdown whose keys populate the dropdown; `values` are fixed choices.
-const FILTER_FIELDS = [
-  { key: 'project', option: 'project', label: 'All projects' },
-  { key: 'model', option: 'model', label: 'All models' },
-  { key: 'personaId', option: 'persona', label: 'All personas' },
-  { key: 'status', option: 'acceptance', label: 'All outcomes' },
-  { key: 'priority', option: 'priority', label: 'All priorities' },
-  { key: 'commentType', option: 'commentType', label: 'All comment types' },
-  { key: 'category', option: 'category', label: 'All categories' },
+const EFFECTIVENESS_FILTERS = [
+  { key: 'project', label: 'All projects' },
+  { key: 'model', label: 'All models' },
+  { key: 'personaId', label: 'All personas' },
+  { key: 'status', label: 'All outcomes' },
+  { key: 'priority', label: 'All priorities' },
+  { key: 'commentType', label: 'All comment types' },
+  { key: 'category', label: 'All categories' },
   {
     key: 'hasSuggestion',
     label: 'With or without suggestion',
-    values: [{ value: 'true', label: 'with suggestion' }, { value: 'false', label: 'without suggestion' }],
+    format: (value) => value === 'true' ? 'with suggestion' : 'without suggestion',
   },
 ];
-const EMPTY_FILTERS = Object.fromEntries(FILTER_FIELDS.map((field) => [field.key, '']));
-const EMPTY_OPTIONS = Object.fromEntries(FILTER_FIELDS.filter((field) => field.option).map((field) => [field.option, []]));
+const USAGE_FILTERS = [
+  { key: 'usageRepositoryId', label: 'All projects', format: (id, metrics) => metrics?.usageProjectPaths[id] || `Project #${id}` },
+  { key: 'usageStatus', label: 'All run statuses' },
+];
+const EMPTY_FILTERS = {};
 
 const selectClass = 'h-9 min-w-0 border border-border bg-surface px-3 text-[12px] text-fg focus-visible:border-accent focus-visible:outline-none';
 const percent = (value) => value == null ? '—' : `${value.toFixed(1)}%`;
@@ -392,6 +394,42 @@ function WeeklyStatus({ metrics, series }) {
   );
 }
 
+function CommentResolution({ authorship }) {
+  const rows = [
+    {
+      label: 'Avg comments per MR',
+      value: (data) => (data.mergeRequests ? (data.total / data.mergeRequests).toFixed(2) : '—'),
+    },
+    { label: 'Resolvable comments', value: (data) => data.total.toLocaleString() },
+    { label: 'Resolution rate', value: (data) => percent(data.resolutionRate) },
+    { label: 'Resolved / resolvable', value: (data) => `${data.resolved} / ${data.resolvable}` },
+    { label: 'Merge requests', value: (data) => data.mergeRequests.toLocaleString() },
+  ];
+  return (
+    <section className="grid gap-px border border-border bg-border sm:grid-cols-2">
+      {AUTHORS.map((author) => {
+        const data = authorship[author.key];
+        return (
+          <div key={author.key} className="bg-surface p-4 sm:p-5">
+            <div className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
+              <span className={`h-2.5 w-2.5 rounded-full ${author.swatch}`} aria-hidden="true" />
+              {author.label}
+            </div>
+            <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-[12px]">
+              {rows.map((row) => (
+                <React.Fragment key={row.label}>
+                  <dt className="text-muted">{row.label}</dt>
+                  <dd className="text-right font-mono text-fg">{row.value(data)}</dd>
+                </React.Fragment>
+              ))}
+            </dl>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 function Stat({ label, value }) {
   return (
     <div className="bg-surface p-4">
@@ -488,34 +526,15 @@ function ActivityMetrics({ runs, groupRuns, smartDiffs, engagement }) {
         <Stat label="Not useful" value={engagement.focusAreasNotUseful.toLocaleString()} />
         <Stat label="Useful rate" value={percent(engagement.focusUsefulRate)} />
       </section>
-      {engagement.areas.length ? (
-        <section className="border border-border bg-surface">
-          <h3 className="border-b border-border px-4 py-3 text-sm font-semibold text-fg">
-            Generated focus areas
-          </h3>
-          <ul className="divide-y divide-border">
-            {engagement.areas.map((area) => (
-              <li key={area.area} className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-4 px-4 py-2 text-sm">
-                <span className="truncate text-fg" title={area.area}>{area.area}</span>
-                <span className="text-muted">{area.useful} useful</span>
-                <span className="text-muted">{area.notUseful} not useful</span>
-                <span className="w-20 text-right font-semibold text-fg">
-                  {area.useful + area.notUseful ? percent(area.usefulRate) : 'Not rated'}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
       <WeeklyChart
         series={FOCUS}
         data={{
-          useful: { weekly: engagement.weekly.map((week) => ({ total: week.useful })) },
-          notUseful: { weekly: engagement.weekly.map((week) => ({ total: week.notUseful })) },
+          useful: { weekly: engagement.weekly },
+          notUseful: { weekly: engagement.weekly },
         }}
         title="Weekly focus-area ratings"
         detail="Useful vs not useful ratings, per week (IST)"
-        value={(week) => week.total}
+        value={(week, key) => week[key]}
         format={(value) => (value || 0).toLocaleString()}
       />
     </>
@@ -573,7 +592,7 @@ const weekLabel = (weekStart) => new Date(`${weekStart}T00:00:00Z`)
 function WeeklyChart({ series, data, title, detail, value, format }) {
   const weeks = data[series[0].key].weekly.map((week, index) => ({
     weekStart: week.weekStart,
-    ...Object.fromEntries(series.map((item) => [item.key, value(data[item.key].weekly[index] || {})])),
+    ...Object.fromEntries(series.map((item) => [item.key, value(data[item.key].weekly[index] || {}, item.key)])),
   }));
   const maximum = Math.max(1, ...weeks.flatMap((week) => series.map((item) => week[item.key] || 0)));
   return (
@@ -608,38 +627,40 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
   const [tab, setTab] = useState('usage');
   const [preset, setPreset] = useState('30');
   const [range, setRange] = useState(() => metricDateRange(30));
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [options, setOptions] = useState(EMPTY_OPTIONS);
-  const [metrics, setMetrics] = useState(null);
-  const [status, setStatus] = useState('loading');
-  const [error, setError] = useState(null);
-  const [attempt, setAttempt] = useState(0);
+  const [filtersByTab, setFiltersByTab] = useState({});
+  const [results, setResults] = useState({});
+  const filters = filtersByTab[tab] || EMPTY_FILTERS;
+  const result = results[tab];
+  const isCurrent = result?.range === range && result.filters === filters;
+  const status = !isCurrent ? 'loading' : result.error ? 'error' : 'ready';
+  const metrics = result?.metrics;
+  const cachedUsageOptions = tab === 'usage' && result?.optionsRange === range ? metrics : null;
+  const fields = tab === 'effectiveness' ? EFFECTIVENESS_FILTERS : USAGE_FILTERS;
 
   useEffect(() => {
+    if (isCurrent) return;
     const controller = new AbortController();
     fetchReviewFeedbackMetrics({
       ...metricTimestampRange(range),
+      view: tab.toUpperCase(),
       filters,
+      includeUsageOptions: !cachedUsageOptions,
       signal: controller.signal,
     }).then((response) => {
-      setMetrics(response);
-      setError(null);
-      // Keep previously seen values so narrowing one filter doesn't hide the alternatives.
-      setOptions((current) => Object.fromEntries(Object.entries(current).map(([key, values]) => [key,
-        [...new Set([...values, ...Object.keys(response.arnold[key]), ...Object.keys(response.workflow[key])])].sort()])));
-      setStatus('ready');
-    }, (nextError) => {
       if (controller.signal.aborted) return;
-      setError(nextError);
-      setStatus('error');
+      if (cachedUsageOptions) {
+        response.filterOptions = cachedUsageOptions.filterOptions;
+        response.usageProjectPaths = cachedUsageOptions.usageProjectPaths;
+      }
+      setResults((current) => ({ ...current, [tab]: {
+        range, filters, metrics: response, optionsRange: tab === 'usage' ? range : null,
+      } }));
+    }, (error) => {
+      if (controller.signal.aborted) return;
+      setResults((current) => ({ ...current, [tab]: { ...current[tab], range, filters, error } }));
     });
     return () => controller.abort();
-  }, [range, filters, attempt]);
-
-  const setRangeLoading = (next) => {
-    setStatus('loading');
-    setRange(next);
-  };
+  }, [tab, range, filters, isCurrent, cachedUsageOptions]);
 
   return (
     <div className={`space-y-5 ${className}`} {...props}>
@@ -652,7 +673,7 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
           activeKey={preset}
           onTabChange={(key) => {
             setPreset(key);
-            setRangeLoading(metricDateRange(key));
+            setRange(metricDateRange(key));
           }}
         />
         <label className="flex flex-col gap-1 font-mono text-[10px] uppercase tracking-[0.1em] text-faint">
@@ -665,7 +686,7 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
             onChange={(event) => {
               if (!event.target.value) return;
               setPreset('');
-              setRangeLoading({ ...range, from: event.target.value });
+              setRange({ ...range, from: event.target.value });
             }}
           />
         </label>
@@ -679,44 +700,55 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
             onChange={(event) => {
               if (!event.target.value) return;
               setPreset('');
-              setRangeLoading({ ...range, to: event.target.value });
+              setRange({ ...range, to: event.target.value });
             }}
           />
         </label>
-        {tab === 'effectiveness' ? FILTER_FIELDS.map((field) => (
-          <select
-            key={field.key}
-            aria-label={field.label}
-            className={`${selectClass} max-w-[220px]`}
-            value={filters[field.key]}
-            onChange={(event) => {
-              setStatus('loading');
-              setFilters((current) => ({ ...current, [field.key]: event.target.value }));
-            }}
-          >
-            <option value="">{field.label}</option>
-            {(field.values || options[field.option].map((value) => ({ value, label: value.replaceAll('_', ' ') })))
-              .map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-          </select>
-        )) : null}
-        {tab === 'effectiveness' && Object.values(filters).some(Boolean) ? (
+        {fields.map(({ key, label, format = (value) => value.replaceAll('_', ' ') }) => {
+          const selected = filters[key] || '';
+          const optionLabel = (value) => format(value, metrics);
+          const values = status === 'loading' ? [] : [...(metrics?.filterOptions[key] || [])]
+            .sort((left, right) => optionLabel(left).localeCompare(optionLabel(right)));
+          return (
+            <select
+              key={key}
+              aria-label={label}
+              className={`${selectClass} max-w-[220px] disabled:opacity-50`}
+              value={selected}
+              disabled={status === 'loading' || !metrics}
+              onChange={(event) => {
+                setFiltersByTab({ ...filtersByTab, [tab]: { ...filters, [key]: event.target.value } });
+              }}
+            >
+              <option value="">{label}</option>
+              {selected && !values.includes(selected) ? (
+                <option value={selected} disabled>{optionLabel(selected)}</option>
+              ) : null}
+              {values.map((value) => <option key={value} value={value}>{optionLabel(value)}</option>)}
+            </select>
+          );
+        })}
+        {fields.some(({ key }) => filters[key]) ? (
           <Button
             variant="ghost"
             onClick={() => {
-              setStatus('loading');
-              setFilters(EMPTY_FILTERS);
+              setFiltersByTab({ ...filtersByTab, [tab]: EMPTY_FILTERS });
             }}
           >
             Clear filters
           </Button>
         ) : null}
+        {tab === 'usage' ? (
+          <p className="w-full text-[12px] text-muted">
+            Project filters single MR runs, smart diffs and reviewer focus. Run status filters analysis runs and smart diffs.
+          </p>
+        ) : null}
       </section>
 
       {status === 'loading' && !metrics ? <LoadingState label="Loading review metrics" /> : null}
       {status === 'error' ? (
-        <ErrorState title="Could not load review metrics" error={error} onRetry={() => {
-          setStatus('loading');
-          setAttempt((current) => current + 1);
+        <ErrorState title="Could not load review metrics" error={result.error} onRetry={() => {
+          setResults({ ...results, [tab]: { ...result, range: null } });
         }} />
       ) : null}
 
@@ -726,11 +758,15 @@ export function ReviewMetricsPanel({ className = '', ...props }) {
           <>
           <SectionHeading
             title="AI vs human comments"
-            detail={`Inline comments with recorded review feedback, posted in the range (IST). ${metrics.authorship.aiAuthor} is AI, everyone else is human.`}
+            detail={`Inline comments with recorded review feedback, posted in the selected IST dates. ${metrics.authorship.aiAuthor} is AI, everyone else is human.`}
             series={AUTHORS}
           />
-          <Comparison metrics={metrics.authorship} series={AUTHORS} />
-          <WeeklyStatus metrics={metrics.authorship} series={AUTHORS} />
+          <Comparison metrics={{ ai: metrics.authorship.ai.feedback, human: metrics.authorship.human.feedback }} series={AUTHORS} />
+          <WeeklyStatus metrics={{ ai: metrics.authorship.ai.feedback, human: metrics.authorship.human.feedback }} series={AUTHORS} />
+          <details className="border border-border bg-surface">
+            <summary className="cursor-pointer p-4 text-sm font-semibold">Comment resolution on merged changes</summary>
+            <CommentResolution authorship={metrics.authorship} />
+          </details>
 
           <SectionHeading
             title="Review personas vs general Arnold"

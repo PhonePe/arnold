@@ -32,13 +32,14 @@ class AdminModelsCoverageTest {
         final var origin = new ReviewFeedbackMetricsResponse.Origin(10, score, Map.of("a", 1L),
                 Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
                 List.of(new ReviewFeedbackMetricsResponse.Week("w", 5, Map.of("applied", 2L))));
+        final var authors = new ReviewFeedbackMetricsResponse.Authors(0, 0, 0, null, 0, 0, List.of(), origin);
         final var response = new ReviewFeedbackMetricsResponse(1, 2, origin, origin,
-                new ReviewFeedbackMetricsResponse.Authorship("bot", origin, origin),
-                new ReviewFeedbackMetricsResponse.PersonaSplit(origin, origin), null, null, null, null);
+                new ReviewFeedbackMetricsResponse.Authorship("bot", authors, authors),
+                new ReviewFeedbackMetricsResponse.PersonaSplit(origin, origin), null, null, null, null, Map.of(), Map.of());
 
         assertEquals(3.0, response.arnold().score().max());
         assertEquals("w", response.arnold().weekly().get(0).weekStart());
-        assertEquals(2L, response.authorship().ai().weekly().get(0).acceptance().get("applied"));
+        assertEquals(2L, response.authorship().ai().feedback().weekly().get(0).acceptance().get("applied"));
         assertEquals(1L, (response.personaSplit().general().acceptance()).get("a"));
     }
 
@@ -58,6 +59,8 @@ class AdminModelsCoverageTest {
 
         assertEquals(9, response.runs().postedFindings());
         assertNull(response.smartDiffs().averageDurationMs());
+        assertEquals(Map.of(), response.filterOptions());
+        assertEquals(Map.of(), response.usageProjectPaths());
         assertEquals("tests", response.engagement().areas().get(0).area());
         assertEquals(1, response.engagement().weekly().get(0).notUseful());
         assertEquals(5, response.groupRuns().postedFindings());

@@ -341,10 +341,12 @@ export async function resetUserSyncCallbackObservation() {
   ));
 }
 
-export async function fetchReviewFeedbackMetrics({ from, to, filters = {}, ...options } = {}) {
+export async function fetchReviewFeedbackMetrics({ from, to, view, filters = {}, includeUsageOptions, ...options } = {}) {
   const query = new URLSearchParams();
   if (from) query.set('from', String(from));
   if (to) query.set('to', String(to));
+  if (view) query.set('view', view);
+  if (includeUsageOptions === false) query.set('includeUsageOptions', 'false');
   Object.entries(filters).forEach(([key, value]) => {
     if (value !== '' && value != null) query.set(key, String(value));
   });
