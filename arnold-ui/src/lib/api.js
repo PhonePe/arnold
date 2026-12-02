@@ -468,8 +468,9 @@ export function fetchGroupAnalyses({ groupId, before, limit, ...options } = {}) 
   return request(`/group-analyses/v1${suffix}`, options);
 }
 
-export function fetchGroupAnalysis(runId, options = {}) {
-  return request(`/group-analyses/v1/${encodeURIComponent(runId)}`, options);
+export function fetchGroupAnalysis(runId, { verifyRevisions = true, ...options } = {}) {
+  const suffix = verifyRevisions ? '' : '?verifyRevisions=false';
+  return request(`/group-analyses/v1/${encodeURIComponent(runId)}${suffix}`, options);
 }
 
 export function retryGroupAnalysis(runId) {
@@ -487,6 +488,25 @@ export async function fetchAnalyses({ mergeRequestId, before, limit, ...options 
   if (limit) query.set('limit', String(limit));
   const suffix = query.size ? `?${query}` : '';
   return mapAnalysisListResponse(await request(`/analyses/v1${suffix}`, options));
+}
+
+export function fetchTargetAnalysisRuns(scope, targetId, options) {
+  return scope === 'group'
+    ? fetchGroupAnalyses({ ...options, groupId: targetId })
+    : fetchAnalyses({ ...options, mergeRequestId: targetId });
+}
+
+export async function fetchHistoryRun({ runId, changeRequestId }, { signal } = {}) {
+  if (!runId) {
+    const [run] = await fetchAnalyses({ mergeRequestId: changeRequestId, limit: 1, signal });
+    return run;
+  }
+  try {
+    return await fetchAnalysis(runId, { signal });
+  } catch (error) {
+    if (error.status !== 404 || signal?.aborted) throw error;
+    return fetchGroupAnalysis(runId, { signal });
+  }
 }
 
 export async function fetchPersonas(options = {}) {

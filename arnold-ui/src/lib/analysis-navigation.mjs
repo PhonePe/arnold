@@ -33,6 +33,21 @@ export function analysisHref(changeRequestId, personaIds = [], execution = null)
   return `/analyze?${params}`;
 }
 
+export function historyRunHref(runId, mineOnly = false) {
+  const params = new URLSearchParams({ runId });
+  if (mineOnly) params.set('invoker', 'me');
+  return `/history?${params}`;
+}
+
+export function groupStartHistoryHref(run, userId) {
+  return historyRunHref(run.runId, Boolean(userId && run.invokedBy === userId));
+}
+
+export function defaultHistoryInvoker({ mineOnly, openedViaLink, userId }) {
+  if (mineOnly) return userId ?? null;
+  return openedViaLink ? 'all' : userId ?? 'all';
+}
+
 export function analysisEntry(reviewState, changeRequestId) {
   const state = String(reviewState || '').toUpperCase();
   if (['CLOSED', 'MERGED'].includes(state)) return null;
@@ -51,12 +66,4 @@ export function analysisEntry(reviewState, changeRequestId) {
 export function runPersonaIds(run) {
   const ids = run.reviewPersonas?.length ? run.reviewPersonas.map((persona) => persona.id) : run.personaIds || [];
   return ids.filter((id) => id !== 'improve').slice(0, 3);
-}
-
-export function pastRunsFor(scope, target, singleRuns = [], groupRuns = []) {
-  if (!target) return [];
-  return (scope === 'group'
-    ? groupRuns.filter((run) => run.groupId === target.id)
-    : singleRuns.filter((run) => run.changeRequestId === target.id))
-    .sort((a, b) => b.createdAt - a.createdAt);
 }

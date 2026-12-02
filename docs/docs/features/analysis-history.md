@@ -5,7 +5,8 @@
 ## Finding runs
 
 - Search by run id, project, title, group or user.
-- Filter by status and by who triggered the run.
+- History initially shows your runs. Clear the user filter to see other users' runs.
+- Filter by status and load earlier runs from History or the target's **Earlier runs** section on Run Analysis.
 
 | Status | Meaning |
 |---|---|

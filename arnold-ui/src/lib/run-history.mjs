@@ -1,20 +1,71 @@
+export async function loadRunPage(fetchPage, before, { pageSize = 50, signal } = {}) {
+  const runs = await fetchPage({ before: before ?? undefined, limit: pageSize, signal });
+  return { runs, before: runs.length < pageSize ? false : Math.min(...runs.map((run) => run.createdAt)) };
+}
+
 // Each source is paginated with its own cursor; a shared cursor would skip runs of the sparser source.
 // A cursor of `false` marks an exhausted source.
-export async function loadRunPages(sources, cursors = sources.map(() => null), { pageSize = 50, maxPages = 1 } = {}) {
-  const pages = await Promise.all(sources.map(async (fetchPage, index) => {
-    let before = cursors[index];
-    const runs = [];
-    for (let page = 0; before !== false && page < maxPages; page++) {
-      const batch = await fetchPage({ before: before ?? undefined, limit: pageSize });
-      runs.push(...batch);
-      before = batch.length < pageSize ? false : Math.min(...batch.map((run) => run.createdAt));
+export async function loadRunPages(sources, cursors, { pageSize = 50, signal, onPage }) {
+  await Promise.all(sources.map(async (fetchPage, index) => {
+    const before = cursors[index];
+    if (before === false) return;
+    let page;
+    try {
+      page = await loadRunPage(fetchPage, before, { pageSize, signal });
+    } catch (error) {
+      page = { error, before };
     }
-    return { runs, before };
+    if (!signal?.aborted) onPage(index, page);
   }));
-  const nextCursors = pages.map((page) => page.before);
-  return {
-    runs: pages.flatMap((page) => page.runs).sort((a, b) => b.createdAt - a.createdAt),
-    cursors: nextCursors,
-    hasMore: nextCursors.some((cursor) => cursor !== false),
-  };
+}
+
+export function mergeRunHistory(current, incoming, { preferCurrentOnTie = false } = {}) {
+  const runs = new Map((current || []).map((run) => [run.runId, run]));
+  let changed = !current;
+  for (const run of incoming) {
+    const previous = runs.get(run.runId);
+    if (!previous || run.updatedAt > previous.updatedAt || (!preferCurrentOnTie && run.updatedAt === previous.updatedAt && run !== previous)) {
+      runs.set(run.runId, run);
+      changed = true;
+    } else if (preferCurrentOnTie && run.updatedAt === previous.updatedAt && run.groupId && run.stale !== previous.stale) {
+      runs.set(run.runId, { ...previous, stale: run.stale });
+      changed = true;
+    }
+  }
+  return changed ? [...runs.values()].sort((a, b) => b.createdAt - a.createdAt) : current;
+}
+
+export function recentPageGap(previous, before) {
+  if (!previous || typeof before !== 'number') return null;
+  const through = previous[0]?.createdAt ?? null;
+  return through === null || before > through ? { before, through } : null;
+}
+
+export function sameRecentPage(previous, incoming) {
+  return previous?.length === incoming.length && incoming.every((run, i) =>
+    run.runId === previous[i].runId && run.updatedAt === previous[i].updatedAt && run.stale === previous[i].stale);
+}
+
+export function historyPageCursor(page) {
+  return page.gaps?.[0]?.before ?? page.before;
+}
+
+export function historyPageCursors(pages, { retry = false, autoLimit = Infinity } = {}) {
+  return pages.map((page) => !page.loading && Boolean(page.error) === retry && page.autoPages < autoLimit
+    ? historyPageCursor(page) : false);
+}
+
+export function advanceHistoryPage(page, { before, error, runs }) {
+  if (error) return { ...page, error, loading: false };
+  const [gap, ...remaining] = page.gaps || [];
+  if (gap && page.loadingGap) {
+    const pending = before !== false && !(gap.through !== null && runs.some((run) => run.createdAt <= gap.through));
+    return { ...page, gaps: pending ? [{ ...gap, before }, ...remaining] : remaining, error: null, loading: false };
+  }
+  return { ...page, before, error: null, loading: false };
+}
+
+export function detailRetryDelay(status, delay, maxDelay) {
+  if (status >= 400 && status < 500 && status !== 408 && status !== 429) return null;
+  return Math.min(delay * 2, maxDelay);
 }

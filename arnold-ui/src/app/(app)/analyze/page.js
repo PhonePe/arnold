@@ -31,11 +31,13 @@ import { Markdown } from '@/components/ui/Markdown';
 import { Overline } from '@/components/ui/Overline';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { UnavailableState } from '@/components/ui/UnavailableState';
-import { addMergeRequestReviewer, fetchAnalyses, fetchAnalysis, fetchAnalysisExecutionOptions, fetchGroupAnalyses, fetchMergeRequest, fetchMergeRequestGroup, fetchMergeRequestGroups, fetchPersonas, removeMergeRequestReviewer, resolveMergeRequest, searchMergeRequestReviewers, startAnalysis, startGroupAnalysis } from '@/lib/api';
+import { addMergeRequestReviewer, fetchAnalysis, fetchAnalysisExecutionOptions, fetchMergeRequest, fetchMergeRequestGroup, fetchMergeRequestGroups, fetchPersonas, fetchTargetAnalysisRuns, removeMergeRequestReviewer, resolveMergeRequest, searchMergeRequestReviewers, startAnalysis, startGroupAnalysis } from '@/lib/api';
 import { parseChangeRequestId } from '@/lib/contracts';
-import { pastRunsFor, runPersonaIds } from '@/lib/analysis-navigation.mjs';
 import { matchChangeRequestUrl, providerForUrl, providerLabel } from '@/lib/change-request-url.mjs';
 import { executionBlocker, pickDefaultExecution } from '@/lib/execution-options.mjs';
+import { groupStartHistoryHref, historyRunHref, runPersonaIds } from '@/lib/analysis-navigation.mjs';
+import { useUser } from '@/components/layout/AppLayout';
+import { loadRunPage, mergeRunHistory } from '@/lib/run-history.mjs';
 
 const IMPROVE_PERSONA = 'improve';
 const AUTO_RESOLVE_DELAY_MS = 400;
@@ -59,14 +61,69 @@ function Step({ number, icon: Icon, title, description, children }) {
   );
 }
 
+function EarlierRuns({ scope, targetId, onOpen, onReuse, onStartFresh }) {
+  const [history, setHistory] = useState({ runs: [], before: null, loading: true });
+  const request = useRef(null);
+  const loadPage = useCallback(async (before, signal) => {
+    try {
+      const page = await loadRunPage((options) => fetchTargetAnalysisRuns(scope, targetId, options), before, { signal });
+      if (!signal.aborted) setHistory((current) => ({ ...page, runs: mergeRunHistory(current.runs, page.runs), loading: false }));
+    } catch (error) {
+      if (!signal.aborted) setHistory((current) => ({ ...current, error, loading: false }));
+    }
+  }, [scope, targetId, setHistory]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request.current = controller;
+    loadPage(null, controller.signal);
+    return () => controller.abort();
+  }, [loadPage]);
+
+  function loadOlder() {
+    if (history.loading || history.before === false) return;
+    setHistory({ ...history, loading: true, error: null });
+    loadPage(history.before, request.current.signal);
+  }
+
+  return <>
+    {history.error ? <ErrorState className="mt-4" title="Could not load earlier runs" error={history.error} onRetry={loadOlder} /> : null}
+    {history.runs.length ? (
+      <div className="mt-5 border border-border bg-surface-2 p-4">
+        <Label className="block">{scope === 'group' ? 'Earlier runs for this group' : 'Earlier runs for this merge request'}</Label>
+        <p className="mt-1 text-xs text-muted">Open an existing run, reuse its settings, or start fresh.</p>
+        <div className="mt-3 max-h-96 divide-y divide-border overflow-y-auto border-y border-border">
+          {history.runs.map((run) => (
+            <div key={run.runId} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+              <span className="min-w-0"><span className="block truncate text-sm font-semibold capitalize text-fg">{run.runStatus}</span><span className="block truncate font-mono text-[10px] text-muted">{new Date(run.createdAt).toLocaleString()} · {run.runId}</span></span>
+              <span className="flex items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={() => onOpen(run.runId)}>Open</Button>
+                <Button size="sm" variant="secondary" onClick={() => onReuse(run)}><RotateCcw className="h-4 w-4" aria-hidden="true" />Reuse settings</Button>
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button size="sm" variant="ghost" onClick={onStartFresh}>Start fresh</Button>
+          {history.before !== false && !history.error ? (
+            <Button size="sm" variant="secondary" disabled={history.loading} onClick={loadOlder}>
+              {history.loading ? 'Loading…' : 'Load older runs'}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    ) : null}
+  </>;
+}
+
 function AnalyzeContent() {
   const router = useRouter();
+  const currentUser = useUser();
   const searchParams = useSearchParams();
   const initialRunId = searchParams.get('runId');
   const initialMergeRequestId = searchParams.get('mergeRequestId');
   const initialGroupId = searchParams.get('groupId');
   const [step, setStep] = useState(1);
-  const [history, setHistory] = useState(null);
   const [reusedRunId, setReusedRunId] = useState(null);
   const [scope, setScope] = useState(initialGroupId ? 'group' : 'single');
   const [groups, setGroups] = useState(null);
@@ -77,6 +134,7 @@ function AnalyzeContent() {
   const [url, setUrl] = useState(() => searchParams.get('url') || '');
   const [mergeRequest, setMergeRequest] = useState(null);
   const selectedTarget = scope === 'group' ? group : mergeRequest;
+  const targetId = selectedTarget?.id;
   const closedState = scope === 'single' && ['closed', 'merged'].includes(mergeRequest?.state?.toLowerCase()) ? mergeRequest.state.toLowerCase() : null;
   const [runId, setRunId] = useState(initialRunId);
   const [analysis, setAnalysis] = useState(null);
@@ -236,18 +294,6 @@ function AnalyzeContent() {
 
   // Set when resolve() already loaded the MR, so syncing it into the URL does not fetch it again.
   const resolvedMergeRequestId = useRef(null);
-  useEffect(() => {
-    if (runId) return undefined;
-    const controller = new AbortController();
-    Promise.all([
-      fetchAnalyses({ limit: 100, signal: controller.signal }),
-      fetchGroupAnalyses({ limit: 100, signal: controller.signal }),
-    ]).then(([singleRuns, groupRuns]) => {
-      if (!controller.signal.aborted) setHistory({ singleRuns, groupRuns });
-    }).catch(() => !controller.signal.aborted && setHistory({ singleRuns: [], groupRuns: [] }));
-    return () => controller.abort();
-  }, [runId]);
-
   useEffect(() => {
     if (runId || !initialMergeRequestId || resolvedMergeRequestId.current === initialMergeRequestId) return undefined;
     const controller = new AbortController();
@@ -415,7 +461,7 @@ function AnalyzeContent() {
           execution: { harness, model },
         });
         clearDraft();
-        router.replace(`/history?runId=${encodeURIComponent(run.runId)}`);
+        router.replace(groupStartHistoryHref(run, currentUser?.id));
         return;
       }
       const nextAnalysis = await startAnalysis({
@@ -431,7 +477,7 @@ function AnalyzeContent() {
       setRunId(nextAnalysis.runId);
       setStatus(['completed', 'failed'].includes(nextAnalysis.runStatus) ? 'completed' : 'polling');
       clearDraft();
-      router.replace(`/history?runId=${encodeURIComponent(nextAnalysis.runId)}`);
+      router.replace(historyRunHref(nextAnalysis.runId, true));
     } catch (nextError) {
       setError(nextError);
       setStatus('start-error');
@@ -574,7 +620,6 @@ function AnalyzeContent() {
   }));
   const availableReviewerCandidates = reviewerCandidates.filter((candidate) =>
     !mergeRequest?.reviewerIds.includes(candidate.id));
-  const targetRuns = pastRunsFor(scope, selectedTarget, history?.singleRuns, history?.groupRuns);
   const stepOrder = ['target', 'context', 'configure', 'summary'];
   const maxStep = stepOrder.length;
   const currentStep = Math.min(step, maxStep);
@@ -652,24 +697,8 @@ function AnalyzeContent() {
               </div>
             ) : null}
             </>}
-            {selectedTarget && targetRuns.length ? (
-              <div className="mt-5 border border-border bg-surface-2 p-4">
-                <Label className="block">{scope === 'group' ? 'Earlier runs for this group' : 'Earlier runs for this change'}</Label>
-                <p className="mt-1 text-xs text-muted">Open an existing run, reuse its settings, or start fresh.</p>
-                <div className="mt-3 divide-y divide-border border-y border-border">
-                  {targetRuns.slice(0, 5).map((run) => (
-                    <div key={run.runId} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
-                      <span className="min-w-0"><span className="block truncate text-sm font-semibold capitalize text-fg">{run.runStatus}</span><span className="block truncate font-mono text-[10px] text-muted">{new Date(run.createdAt).toLocaleString()} · {run.runId}</span></span>
-                      <span className="flex items-center gap-2">
-                        <Button size="sm" variant="secondary" onClick={() => router.push(`/history?runId=${encodeURIComponent(run.runId)}`)}>Open</Button>
-                        <Button size="sm" variant="secondary" onClick={() => reuseRun(run)}><RotateCcw className="h-4 w-4" aria-hidden="true" />Reuse settings</Button>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <Button className="mt-3" size="sm" variant="ghost" onClick={startFresh}>Start fresh</Button>
-              </div>
-            ) : null}
+            {targetId ? <EarlierRuns key={`${scope}:${targetId}`} scope={scope} targetId={targetId}
+              onOpen={(id) => router.push(historyRunHref(id))} onReuse={reuseRun} onStartFresh={startFresh} /> : null}
           </Step> : null}
 
           {stepKey === 'context' ? <Step number="2" icon={FileText} title="Context for the review" description="Attach an RFC or Jira tickets so Improve can validate the implementation against its requirements.">
@@ -801,7 +830,7 @@ function AnalyzeContent() {
               </dl>
               <p className="mt-4 font-mono text-[10px] leading-4 text-muted">{scope === 'group' ? 'All member reviews and the combined review finish before findings are posted to each merge request or pull request.' : `Improve starts immediately and posts progress and suggestions directly on the ${providerName} ${mergeRequest?.provider === 'GITHUB' ? 'pull request' : 'merge request'}.`}</p>
               {closedState ? <p className="mt-4 text-sm text-bad" role="alert">This change request is {closedState}. Analysis can only start on open change requests.</p> : null}
-              {status === 'start-error' ? <ErrorState className="mt-4" title="Could not start analysis" error={startErrorMessage(error)} action={runningRunId(error) ? <a className="mt-3 inline-block text-sm text-accent-ink hover:underline" href={`/history?runId=${encodeURIComponent(runningRunId(error))}`}>View running analysis</a> : null} /> : null}
+              {status === 'start-error' ? <ErrorState className="mt-4" title="Could not start analysis" error={startErrorMessage(error)} action={runningRunId(error) ? <a className="mt-3 inline-block text-sm text-accent-ink hover:underline" href={historyRunHref(runningRunId(error))}>View running analysis</a> : null} /> : null}
             </section>
           ) : null}
 

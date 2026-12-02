@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/Button';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { AnalysisFindings } from '@/components/composite/AnalysisFindings';
 import { AnalysisRunDetail } from '@/components/composite/AnalysisRunDetail';
-import { fetchGroupAnalysis, retryGroupAnalysis } from '@/lib/api';
+import { retryGroupAnalysis } from '@/lib/api';
 import { mapTokenUsage } from '@/lib/contracts';
 
 function presentation(runStatus) {
@@ -34,32 +34,21 @@ function presentation(runStatus) {
   return { label: 'Running', variant: 'warning', border: 'border-l-tertiary', progress: 'tertiary' };
 }
 
-export function GroupAnalysisDetail({ run, onRefresh, className = '', ...props }) {
+export function GroupAnalysisDetail({ run: current, onRefresh, detailError, className = '', ...props }) {
   const router = useRouter();
-  const [detail, setDetail] = useState(null);
   const [error, setError] = useState(null);
   const [retrying, setRetrying] = useState(false);
-  const current = detail?.runId === run.runId && detail.updatedAt >= run.updatedAt ? detail : run;
   const finished = !['queued', 'running'].includes(current.runStatus);
   const state = presentation(current.runStatus);
   const publishedFindings = current.findings.filter((finding) => finding.publicationStatus === 'posted').length;
   const canRetry = ['partial', 'failed'].includes(current.runStatus) && !current.stale;
 
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchGroupAnalysis(run.runId, { signal: controller.signal }).then((value) => {
-      setDetail(value);
-      setError(null);
-    }).catch((nextError) => !controller.signal.aborted && setError(nextError));
-    return () => controller.abort();
-  }, [run.runId, run.updatedAt]);
-
   async function retry() {
     setRetrying(true);
     setError(null);
     try {
-      setDetail(await retryGroupAnalysis(run.runId));
-      onRefresh();
+      const retried = await retryGroupAnalysis(current.runId);
+      onRefresh({ ...retried, invokedBy: retried.invokedBy ?? current.invokedBy });
     } catch (nextError) {
       setError(nextError);
     } finally {
@@ -87,7 +76,7 @@ export function GroupAnalysisDetail({ run, onRefresh, className = '', ...props }
         ['Harness', current.execution?.harness || 'Deployment default'],
         ['Model', current.execution?.model || 'Deployment default'],
         ['Scope', `${current.members.length} MRs`],
-        ['Started', new Date(run.createdAt).toLocaleString()],
+        ['Started', new Date(current.createdAt).toLocaleString()],
         ['Updated', new Date(current.updatedAt).toLocaleString()],
       ]}
       notice={current.stale ? <p role="status" className="mt-4 border border-warn p-3 text-sm text-warn">These results are stale or could not be verified against the current group. They describe the saved revisions; start a new analysis for the current group.</p> : null}
@@ -117,7 +106,7 @@ export function GroupAnalysisDetail({ run, onRefresh, className = '', ...props }
         return `${member.repositoryPath} !${member.iid}`;
       }} />
 
-      {error ? <ErrorState className="mt-4" title="Could not update group analysis" error={error} /> : null}
+      {error || detailError ? <ErrorState className="mt-4" title="Could not update group analysis" error={error || detailError} /> : null}
     </AnalysisRunDetail>
   );
 }

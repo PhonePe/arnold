@@ -295,12 +295,12 @@ class ResourcesCoverageTest {
         final var run = mock(GroupAnalysisResponse.class);
         final var runs = List.<GroupAnalysisResponse>of();
         when(service.list("g", 5L, 10)).thenReturn(runs);
-        when(service.get("r")).thenReturn(run);
+        when(service.get("r", false)).thenReturn(run);
         when(service.retry(USER_ID, "r")).thenReturn(run);
         final var resource = new GroupAnalysisResource(service);
 
         assertSame(runs, resource.list("g", 5L, 10).getResponse());
-        assertSame(run, resource.get("r").getResponse());
+        assertSame(run, resource.get("r", false).getResponse());
         assertSame(run, resource.retry(user, "r").getResponse());
         assertSame(run, resource.retryPublication(user, "r").getResponse());
     }

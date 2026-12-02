@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
+import { loadRunPage, mergeRunHistory } from './run-history.mjs';
 
 const source = (await readFile(new URL('./api.js', import.meta.url), 'utf8'))
   .replace(/^import[\s\S]*?;\n/gm, '')
@@ -28,6 +29,18 @@ const errorSource = (await readFile(new URL('./errors.js', import.meta.url), 'ut
 const scmAuthSource = (await readFile(new URL('./scm-auth.mjs', import.meta.url), 'utf8'))
   .replace(/^export /gm, '');
 const prelude = `${errorSource}\n${scmAuthSource}`;
+
+test('group polling opts out of live verification without changing the normal detail URL', async () => {
+  const requests = [];
+  const context = vm.createContext({ Headers, fetch: async (url) => {
+    requests.push(url);
+    return Response.json({});
+  } });
+  vm.runInContext(`${errorSource}\n${source}\nglobalThis.fetchGroupAnalysis = fetchGroupAnalysis;`, context);
+  await context.fetchGroupAnalysis('run');
+  await context.fetchGroupAnalysis('run', { verifyRevisions: false });
+  assert.deepEqual(requests, ['/api/group-analyses/v1/run', '/api/group-analyses/v1/run?verifyRevisions=false']);
+});
 
 test('only an expired UI session redirects to sign-in', async () => {
   for (const [errorCode, gitLabAuthorization, expectedRedirects, expectedEvents] of [
@@ -151,6 +164,58 @@ test('any 401 carrying the reconnect signal opens the reconnect flow for that pr
     assert.deepEqual(events, expected, JSON.stringify(body));
     assert.equal(replaced.length, redirects, JSON.stringify(body));
   }
+});
+
+test('earlier runs page through the full history for the selected target', async () => {
+  for (const [scope, targetId, path, filter] of [
+    ['single', 'gitlab:42:7', '/api/analyses/v1', 'mergeRequestId'],
+    ['group', 'group-1', '/api/group-analyses/v1', 'groupId'],
+  ]) {
+    const controller = new AbortController();
+    const runs = Array.from({ length: 52 }, (_, index) => ({ runId: `run-${index}`, createdAt: 52 - index }));
+    const cursors = [];
+    const context = vm.createContext({
+      Headers, URLSearchParams,
+      mapAnalysisListResponse: (runs) => runs,
+      fetch: async (url, options) => {
+        const request = new URL(url, 'https://arnold.example');
+        assert.equal(request.pathname, path);
+        assert.equal(request.searchParams.get(filter), targetId);
+        const before = request.searchParams.get('before');
+        cursors.push(before);
+        assert.equal(request.searchParams.get('limit'), '50');
+        assert.equal(options.signal, controller.signal);
+        return Response.json(runs.filter((run) => before === null || run.createdAt < Number(before)).slice(0, 50));
+      },
+    });
+    vm.runInContext(`${errorSource}\n${source}\nglobalThis.load = fetchTargetAnalysisRuns;`, context);
+    const fetchPage = (options) => context.load(scope, targetId, options);
+    const first = await loadRunPage(fetchPage, null, { signal: controller.signal });
+    const last = await loadRunPage(fetchPage, first.before, { signal: controller.signal });
+    assert.deepEqual(cursors, [null, '3']);
+    assert.deepEqual(mergeRunHistory(first.runs, last.runs), runs);
+    assert.equal(last.before, false);
+  }
+});
+
+test('history deep links use a direct lookup instead of paging through global history', async () => {
+  const requests = [];
+  const run = { runId: 'old' };
+  const context = vm.createContext({
+    Headers, URLSearchParams,
+    mapAnalysisResponse: (value) => value,
+    mapAnalysisListResponse: (runs) => runs,
+    fetch: async (url) => {
+      requests.push(url);
+      if (url === '/api/analyses/v1/old') return Response.json({}, { status: 404 });
+      return Response.json(url.startsWith('/api/group-analyses/') ? run : [run]);
+    },
+  });
+  vm.runInContext(`${prelude}\n${source}\nglobalThis.load = fetchHistoryRun;`, context);
+  assert.deepEqual(await context.load({ runId: 'old' }), run);
+  assert.deepEqual(requests.splice(0), ['/api/analyses/v1/old', '/api/group-analyses/v1/old']);
+  assert.deepEqual(await context.load({ changeRequestId: 'gitlab:42:7' }), run);
+  assert.deepEqual(requests, ['/api/analyses/v1?mergeRequestId=gitlab%3A42%3A7&limit=1']);
 });
 
 test('model policy writes send the loaded revision and return the saved revision', async () => {
