@@ -129,6 +129,11 @@ Deploy the backend before a runner that sends new callback fields: usage records
 
 ### Analysis
 
+Pipeline callers can use `GET /analyses/v1/{projectId}/{iid}/status` with a bearer key granted `runner_execute`.
+For GitHub, use the numeric repository ID and pull request number with `?provider=GITHUB`; the default is GitLab.
+The response includes `hasAnalysisRun`, Arnold review `state`, and the last synced `headSha` (not necessarily
+the revision analyzed). Untracked requests return `UNKNOWN`, no run, and a null head SHA.
+
 - **Single MR.** The Improve callback (`POST /analysis-callbacks/v1/persona-completed`) carries the run's findings with
   note id, revision, position and publication status. `findings` is optional for rolling upgrades.
 - **Personas.** Improve runs a general pass plus one per selected persona. `analysisConfiguration.personaDelivery`:

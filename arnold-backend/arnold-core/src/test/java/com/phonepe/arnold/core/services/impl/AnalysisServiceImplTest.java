@@ -34,6 +34,7 @@ import com.phonepe.arnold.core.statemachine.TransitionEvent;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
+import com.phonepe.arnold.models.analysis.AnalysisStatusResponse;
 import com.phonepe.arnold.models.analysis.ReviewPersonaDefinition;
 import com.phonepe.arnold.models.analysis.StartAnalysisRequest;
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,19 @@ class AnalysisServiceImplTest {
         return new AnalysisServiceImpl(stateMachine, mock(AnalysisOrchestrator.class), runStore,
                 mock(com.phonepe.arnold.core.services.PersonaService.class),
                 mock(com.phonepe.arnold.core.services.RunnerDispatcher.class), changes);
+    }
+
+    @Test
+    void statusShouldDistinguishUntrackedFromTrackedWithoutARun() {
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var service = service(store);
+        assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", null), service.status(CHANGE_ID));
+
+        final var record = trackChange("open");
+        when(record.headSha()).thenReturn("synced-head");
+        assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", "synced-head"),
+                service.status(CHANGE_ID));
+        verifyNoInteractions(store);
     }
 
     @Test

@@ -39,6 +39,7 @@ import com.phonepe.arnold.core.statemachine.TransitionEvent;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import com.phonepe.arnold.models.analysis.AnalysisResponse;
 import com.phonepe.arnold.models.analysis.AnalysisPersonaResponse;
+import com.phonepe.arnold.models.analysis.AnalysisStatusResponse;
 import com.phonepe.arnold.models.analysis.PersonaCompletionRequest;
 import com.phonepe.arnold.models.analysis.ReviewPersonaDefinition;
 import com.phonepe.arnold.models.analysis.StartAnalysisRequest;
@@ -126,6 +127,17 @@ public class AnalysisServiceImpl implements AnalysisService {
     @Override
     public AnalysisResponse get(final String runId) {
         return responseForRun(run(runId));
+    }
+
+    @Override
+    public AnalysisStatusResponse status(final String changeRequestId) {
+        final var record = changeRequests.record(changeRequestId);
+        if (record.isEmpty()) {
+            return new AnalysisStatusResponse(false, "UNKNOWN", null);
+        }
+        final var state = stateMachine.currentState(changeRequestId);
+        return new AnalysisStatusResponse(state.map(StateInfo::data).map(ReviewStateData::analysisRunId).isPresent(),
+                state.map(StateInfo::state).map(Enum::name).orElse("UNKNOWN"), record.get().headSha());
     }
 
     @Override
