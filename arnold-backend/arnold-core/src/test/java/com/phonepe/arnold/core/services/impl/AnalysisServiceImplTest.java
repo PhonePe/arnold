@@ -35,6 +35,7 @@ import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
 import com.phonepe.arnold.models.analysis.AnalysisStatusResponse;
+import com.phonepe.arnold.models.analysis.AnalysisStatusResponse.Outcome;
 import com.phonepe.arnold.models.analysis.ReviewPersonaDefinition;
 import com.phonepe.arnold.models.analysis.StartAnalysisRequest;
 import org.junit.jupiter.api.Test;
@@ -68,13 +69,41 @@ class AnalysisServiceImplTest {
     void statusShouldDistinguishUntrackedFromTrackedWithoutARun() {
         final var store = mock(AerospikeAnalysisRunStore.class);
         final var service = service(store);
-        assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", null), service.status(CHANGE_ID));
+        assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", null, Outcome.NONE), service.status(CHANGE_ID));
 
         final var record = trackChange("open");
         when(record.headSha()).thenReturn("synced-head");
-        assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", "synced-head"),
+        assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", "synced-head", Outcome.NONE),
                 service.status(CHANGE_ID));
         verifyNoInteractions(store);
+    }
+
+    @Test
+    void statusShouldReportOutcomeIndependentlyOfReviewState() {
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var record = trackChange("open");
+        when(record.headSha()).thenReturn("synced-head");
+        final var data = ReviewStateData.builder().analysisRunId("run").build();
+        final var service = service(store);
+
+        when(stateMachine.currentState(CHANGE_ID)).thenReturn(Optional.of(StateInfo.of(ReviewState.ANALYSING, data)));
+        assertEquals(Outcome.RUNNING, service.status(CHANGE_ID).outcome());
+
+        final var success = new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED, null);
+        final var failure = new PersonaReviewResult("run", "other", PersonaReviewResult.Outcome.FAILED, null);
+        when(stateMachine.currentState(CHANGE_ID)).thenReturn(Optional.of(StateInfo.of(ReviewState.ANALYSED, data)));
+        when(store.get("run")).thenReturn(Optional.of(new AnalysisRun("run", CHANGE_ID, List.of("improve", "other"),
+                "owner", "completed", Map.of("improve", success, "other", failure), 1L, 2L)));
+        assertEquals(new AnalysisStatusResponse(true, "ANALYSED", "synced-head", Outcome.PARTIAL),
+                service.status(CHANGE_ID));
+
+        when(store.get("run")).thenReturn(Optional.of(new AnalysisRun("run", CHANGE_ID, List.of("improve"),
+                "owner", "completed", Map.of("improve", success), 1L, 2L)));
+        assertEquals(Outcome.SUCCEEDED, service.status(CHANGE_ID).outcome());
+
+        when(store.get("run")).thenReturn(Optional.of(new AnalysisRun("run", CHANGE_ID, List.of("improve"),
+                "owner", "failed", Map.of(), 1L, 2L)));
+        assertEquals(Outcome.FAILED, service.status(CHANGE_ID).outcome());
     }
 
     @Test

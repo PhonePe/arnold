@@ -131,8 +131,9 @@ Deploy the backend before a runner that sends new callback fields: usage records
 
 Pipeline callers can use `GET /analyses/v1/{projectId}/{iid}/status` with a bearer key granted `runner_execute`.
 For GitHub, use the numeric repository ID and pull request number with `?provider=GITHUB`; the default is GitLab.
-The response includes `hasAnalysisRun`, Arnold review `state`, and the last synced `headSha` (not necessarily
-the revision analyzed). Untracked requests return `UNKNOWN`, no run, and a null head SHA.
+The response includes `hasAnalysisRun`, Arnold review `state`, the last synced `headSha` (not necessarily the revision
+analyzed), and `outcome` (`NONE`, `RUNNING`, `SUCCEEDED`, `PARTIAL`, or `FAILED`). Untracked requests return `UNKNOWN`,
+no run, and a null head SHA. Check `outcome`, not `state`, to distinguish failures from successful runs.
 
 - **Single MR.** The Improve callback (`POST /analysis-callbacks/v1/persona-completed`) carries the run's findings with
   note id, revision, position and publication status. `findings` is optional for rolling upgrades.

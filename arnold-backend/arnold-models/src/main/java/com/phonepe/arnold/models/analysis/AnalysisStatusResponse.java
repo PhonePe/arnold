@@ -16,5 +16,8 @@
 
 package com.phonepe.arnold.models.analysis;
 
-public record AnalysisStatusResponse(boolean hasAnalysisRun, String state, String headSha) {
+public record AnalysisStatusResponse(boolean hasAnalysisRun, String state, String headSha, Outcome outcome) {
+    public enum Outcome {
+        NONE, RUNNING, SUCCEEDED, PARTIAL, FAILED
+    }
 }

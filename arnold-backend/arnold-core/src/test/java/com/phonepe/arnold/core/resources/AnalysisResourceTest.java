@@ -22,6 +22,7 @@ import com.phonepe.arnold.core.auth.AuthFeature;
 import com.phonepe.arnold.core.auth.Roles;
 import com.phonepe.arnold.core.services.AnalysisService;
 import com.phonepe.arnold.models.analysis.AnalysisStatusResponse;
+import com.phonepe.arnold.models.analysis.AnalysisStatusResponse.Outcome;
 import io.dropwizard.testing.junit5.DropwizardExtensionsSupport;
 import io.dropwizard.testing.junit5.ResourceExtension;
 import org.junit.jupiter.api.Test;
@@ -55,11 +56,11 @@ class AnalysisResourceTest {
         }
         verifyNoInteractions(SERVICE);
 
-        when(SERVICE.status("gitlab:42:12")).thenReturn(new AnalysisStatusResponse(false, "UNKNOWN", null));
-        when(SERVICE.status("github:42:12")).thenReturn(new AnalysisStatusResponse(true, "ANALYSED", "sha"));
+        when(SERVICE.status("gitlab:42:12")).thenReturn(new AnalysisStatusResponse(false, "UNKNOWN", null, Outcome.NONE));
+        when(SERVICE.status("github:42:12")).thenReturn(new AnalysisStatusResponse(true, "ANALYSED", "sha", Outcome.PARTIAL));
         try (final var response = RESOURCES.target(PATH).request().header("Authorization", "Bearer test-runner").get()) {
             assertEquals(200, response.getStatus());
-            assertEquals("UNKNOWN", response.readEntity(JsonNode.class).path("response").path("state").asText());
+            assertEquals("NONE", response.readEntity(JsonNode.class).path("response").path("outcome").asText());
         }
         try (final var response = RESOURCES.target(PATH).queryParam("provider", "GITHUB").request()
                 .header("Authorization", "Bearer test-runner").get()) {
@@ -67,6 +68,7 @@ class AnalysisResourceTest {
             final var status = response.readEntity(JsonNode.class).path("response");
             assertTrue(status.path("hasAnalysisRun").asBoolean());
             assertEquals("sha", status.path("headSha").asText());
+            assertEquals("PARTIAL", status.path("outcome").asText());
         }
     }
 

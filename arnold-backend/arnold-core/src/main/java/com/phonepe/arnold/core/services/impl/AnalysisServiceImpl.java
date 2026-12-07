@@ -40,6 +40,7 @@ import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import com.phonepe.arnold.models.analysis.AnalysisResponse;
 import com.phonepe.arnold.models.analysis.AnalysisPersonaResponse;
 import com.phonepe.arnold.models.analysis.AnalysisStatusResponse;
+import com.phonepe.arnold.models.analysis.AnalysisStatusResponse.Outcome;
 import com.phonepe.arnold.models.analysis.PersonaCompletionRequest;
 import com.phonepe.arnold.models.analysis.ReviewPersonaDefinition;
 import com.phonepe.arnold.models.analysis.StartAnalysisRequest;
@@ -133,11 +134,18 @@ public class AnalysisServiceImpl implements AnalysisService {
     public AnalysisStatusResponse status(final String changeRequestId) {
         final var record = changeRequests.record(changeRequestId);
         if (record.isEmpty()) {
-            return new AnalysisStatusResponse(false, "UNKNOWN", null);
+            return new AnalysisStatusResponse(false, "UNKNOWN", null, Outcome.NONE);
         }
         final var state = stateMachine.currentState(changeRequestId);
-        return new AnalysisStatusResponse(state.map(StateInfo::data).map(ReviewStateData::analysisRunId).isPresent(),
-                state.map(StateInfo::state).map(Enum::name).orElse("UNKNOWN"), record.get().headSha());
+        final var data = state.map(StateInfo::data);
+        final var runId = data.map(ReviewStateData::analysisRunId);
+        final var outcome = runId.map(id -> runStore.get(id)
+                .filter(run -> changeRequestId.equals(run.mergeRequestId()))
+                .map(AnalysisServiceImpl::outcome)
+                .or(() -> data.map(ReviewStateData::analysisOutcome).map(Enum::name))
+                .map(Outcome::valueOf).orElse(Outcome.RUNNING)).orElse(Outcome.NONE);
+        return new AnalysisStatusResponse(runId.isPresent(),
+                state.map(StateInfo::state).map(Enum::name).orElse("UNKNOWN"), record.get().headSha(), outcome);
     }
 
     @Override
@@ -188,19 +196,22 @@ public class AnalysisServiceImpl implements AnalysisService {
                 .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
     }
 
-    private String outcome(final AnalysisRun run, final long successes) {
-        if ("failed".equals(run.status()) || !run.results().isEmpty() && successes == 0) {
+    private static String outcome(final AnalysisRun run) {
+        if ("failed".equals(run.status())) {
             return "FAILED";
         }
         if ("completed".equals(run.status())) {
+            final var successes = run.results().values().stream().filter(PersonaReviewResult::succeeded).count();
+            if (!run.results().isEmpty() && successes == 0) {
+                return "FAILED";
+            }
             return successes == run.personaIds().size() ? "SUCCEEDED" : "PARTIAL";
         }
         return null;
     }
 
     private AnalysisResponse response(final AnalysisRun run, final ReviewState state) {
-        final var successes = run.results().values().stream().filter(PersonaReviewResult::succeeded).count();
-        final var outcome = outcome(run, successes);
+        final var outcome = outcome(run);
         final var detail = run.failureDetail() != null ? run.failureDetail() : run.results().values().stream()
                 .map(PersonaReviewResult::detail).filter(Objects::nonNull).findFirst().orElse(null);
         final var record = changeRequests.record(run.mergeRequestId()).orElse(null);
