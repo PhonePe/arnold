@@ -60,6 +60,7 @@
         <module>arnold-models</module>
         <module>arnold-core</module>
         <module>arnold-server</module>
+        <module>plugins/auth-example</module>
     </modules>
 
     <properties>
