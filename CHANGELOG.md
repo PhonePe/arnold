@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Server plugins: `arnold-plugin-api` and jars loaded from `/app/lib`, configured under `plugins.<name>`. Plugins can add
+  credential verifiers, replace `ScmMetadataService` or `ModelCatalog`, subscribe to `ExportEvent`s and supply the
+  configuration source. Includes the `auth-example` reference plugin.
+- `ExportEvent` `arnold.analysis.completed` when an analysis run completes.
+
+### Changed
+
+- The server image accepts a command, e.g. `check /app/config/arnold.yml`; the default is unchanged.
+
 ## [1.0.0]
 
 First public release.
