@@ -17,6 +17,7 @@
 package com.phonepe.arnold.server;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.livetheoogway.crudstore.aerospike.AerospikeConfiguration;
 import com.phonepe.arnold.core.ArnoldCoreConfiguration;
 import com.phonepe.arnold.server.config.ElasticSearchConfiguration;
@@ -25,6 +26,7 @@ import lombok.experimental.FieldNameConstants;
 
 import javax.validation.Valid;
 import javax.validation.constraints.NotNull;
+import java.util.Map;
 
 @Data
 @FieldNameConstants
@@ -41,5 +43,10 @@ public class ArnoldConfiguration extends BaseConfiguration {
 
     @NotNull
     private AerospikeConfiguration aerospike;
+
+    /**
+     * Settings of server plugins, keyed by plugin name; each plugin reads and validates its own section.
+     */
+    private Map<String, JsonNode> plugins = Map.of();
 
 }

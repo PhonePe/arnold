@@ -15,6 +15,11 @@
     <dependencies>
         <dependency>
             <groupId>com.phonepe.arnold</groupId>
+            <artifactId>arnold-plugin-api</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.phonepe.arnold</groupId>
             <artifactId>arnold-models</artifactId>
             <version>${project.version}</version>
         </dependency>
