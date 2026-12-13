@@ -60,3 +60,6 @@ Or build an image: `FROM ghcr.io/phonepe/arnold-server:<version>` and `COPY my-a
   plugins.<name>`.
 - The server logs every loaded plugin, and warns about `plugins.<name>` sections with no matching plugin.
 - Plugins run with the server's privileges. Only install jars you trust.
+
+The UI has matching extension points: a sign-in adapter and a configuration provider. See
+[UI configuration](../configuration/ui.md#extending-the-ui).

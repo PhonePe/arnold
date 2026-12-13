@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
   credential verifiers, replace `ScmMetadataService` or `ModelCatalog`, subscribe to `ExportEvent`s and supply the
   configuration source. Includes the `auth-example` reference plugin.
 - `ExportEvent` `arnold.analysis.completed` when an analysis run completes.
+- UI extension points: `auth.mode: adapter` for custom sign-in, and `ARNOLD_UI_CONFIG_PROVIDER` to load configuration
+  from a module.
+- `AEROSPIKE_PORT`, and `ARNOLD_DEV_ORIGINS` for running the UI dev server behind a hostname other than `localhost`.
 
 ### Changed
 
