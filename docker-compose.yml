@@ -33,7 +33,7 @@ services:
       ES_JAVA_OPTS: -Xms512m -Xmx512m
 
   server:
-    image: ghcr.io/phonepe/arnold-server:${ARNOLD_VERSION:-v1.0.0}
+    image: ghcr.io/phonepe/arnold-server:${ARNOLD_VERSION:-v1.0.1}
     restart: on-failure
     depends_on:
       aerospike:
@@ -48,7 +48,7 @@ services:
     ports: ["8090:8090", "8091:8091"]
 
   ui:
-    image: ghcr.io/phonepe/arnold-ui:${ARNOLD_VERSION:-v1.0.0}
+    image: ghcr.io/phonepe/arnold-ui:${ARNOLD_VERSION:-v1.0.1}
     depends_on: [server]
     environment:
       ARNOLD_API_URL: http://server:8090
@@ -58,7 +58,7 @@ services:
     ports: ["3000:3000"]
 
   runner:
-    image: ghcr.io/phonepe/arnold-runner:${ARNOLD_VERSION:-v1.0.0}
+    image: ghcr.io/phonepe/arnold-runner:${ARNOLD_VERSION:-v1.0.1}
     command: ["worker", "--concurrency", "1"]
     depends_on: [server]
     env_file: [.env]
