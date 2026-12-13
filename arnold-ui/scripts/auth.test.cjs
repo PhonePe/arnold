@@ -15,6 +15,9 @@
  */
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { test } = require('node:test');
 const { createAuth, signJwt, verifyJwt } = require('../auth');
 
@@ -36,6 +39,19 @@ test('auth configuration is validated', () => {
   assert.throws(() => createAuth({ mode: 'oauth', sessionSecret: SECRET, providers: [] }), /at least one/);
   assert.throws(() => createAuth({ mode: 'oauth', sessionSecret: SECRET, providers: [{ id: 'x', type: 'saml' }] }), /Unsupported/);
   assert.equal(createAuth({ mode: 'dev' }).mode, 'dev');
+});
+
+test('a configured adapter receives its settings and must supply both guards', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arnold-auth-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const adapter = path.join(dir, 'adapter.cjs');
+  fs.writeFileSync(adapter, 'module.exports = ({ label }) => ({ routes: () => label, guardPage() {}, guardApi() {} });');
+  const incomplete = path.join(dir, 'incomplete.cjs');
+  fs.writeFileSync(incomplete, 'module.exports = () => ({ routes() {}, guardPage() {} });');
+
+  assert.throws(() => createAuth({ mode: 'adapter', adapter: './adapter.cjs' }), /absolute module path/);
+  assert.throws(() => createAuth({ mode: 'adapter', adapter: incomplete }), /guardApi/);
+  assert.equal(createAuth({ mode: 'adapter', adapter, adapterConfig: { label: 'custom' } }).routes(), 'custom');
 });
 
 test('session cookie is exposed as bearer only when valid', () => {

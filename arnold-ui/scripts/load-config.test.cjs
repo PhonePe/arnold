@@ -29,7 +29,7 @@ test('container validates the mounted configuration and fails closed on invalid 
 
   const run = (extra = {}) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(__dirname, 'load-config.cjs')], {
-      env: { ...process.env, NODE_ENV: 'production', NODE_CONFIG_ENV: 'production', NODE_CONFIG_DIR: directory, ARNOLD_AUTH_MODE: '', ARNOLD_ALLOW_DEV_AUTH: '', ...extra },
+      env: { ...process.env, NODE_ENV: 'production', NODE_CONFIG_ENV: 'production', NODE_CONFIG_DIR: directory, ARNOLD_UI_CONFIG_PROVIDER: '', ARNOLD_AUTH_MODE: '', ARNOLD_ALLOW_DEV_AUTH: '', ...extra },
     });
     let stderr = '';
     child.stderr.on('data', (chunk) => { stderr += chunk; });
@@ -48,4 +48,15 @@ test('container validates the mounted configuration and fails closed on invalid 
   assert.notEqual((await run()).code, 0);
   await fs.unlink(filename);
   assert.notEqual((await run()).code, 0);
+
+  const provider = path.join(directory, 'provider.cjs');
+  await fs.writeFile(provider, 'module.exports = async () => process.env.TEST_YAML ?? null;');
+  const settings = { ARNOLD_UI_CONFIG_PROVIDER: provider };
+  const valid = 'application: {devMode: false}\nauth: {mode: oauth}';
+  assert.equal((await run({ ...settings, TEST_YAML: valid })).code, 0);
+  assert.equal(await fs.readFile(filename, 'utf8'), valid);
+  assert.equal((await fs.stat(filename)).mode & 0o777, 0o600);
+  assert.equal((await run(settings)).code, 0);
+  assert.notEqual((await run({ ...settings, TEST_YAML: 'application: {devMode: true}' })).code, 0);
+  assert.equal(await fs.readFile(filename, 'utf8'), valid);
 });

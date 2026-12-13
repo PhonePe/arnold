@@ -22,12 +22,13 @@ const path = require('path');
 const { createAuth } = require('./auth');
 
 const dev = process.env.NODE_ENV === 'development' || config.get('application.devMode');
+const authConfig = config.get('auth');
 const serverHost = config.get('server.host');
 const serverPort = config.get('server.port');
 const app = next({ dev, hostname: serverHost, port: serverPort });
 const handle = app.getRequestHandler();
 
-if (dev) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+if (dev && authConfig.mode !== 'adapter') process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
 const resolveApiTarget = () => {
   // In deployment, check for API URL in environment variables
@@ -97,7 +98,9 @@ const isPublicPath = (req) => {
 };
 
 const createPageGuard = (auth) => (req, res, next) => {
-  if (auth.mode === 'dev' || isPublicPath(req) || auth.session(req)) return next();
+  if (auth.mode === 'dev' || isPublicPath(req)) return next();
+  if (auth.mode === 'adapter') return auth.guardPage(req, res, next);
+  if (auth.session(req)) return next();
   const target = encodeURIComponent(req.originalUrl || '/');
   return res.redirect(`/auth/login?successRedirect=${target}`);
 };
@@ -111,6 +114,10 @@ const isWebhook = (req) => req.method === 'POST' && WEBHOOK_PATHS.has(req.path)
 // Signed-in users get their session forwarded; callers without a session but with their own Authorization header
 // (API keys, runner tokens) are passed through and authenticated by the backend.
 const requireApiSession = (auth) => (req, res, next) => {
+  if (auth.mode === 'adapter') {
+    if (req.headers.authorization || isWebhook(req)) return next();
+    return auth.guardApi(req, res, next);
+  }
   if (auth.mode === 'dev' || auth.bearer(req) || req.headers.authorization || isWebhook(req)) return next();
   return res.status(401).json({ success: false, errorCode: 'SESSION_EXPIRED', errorMessage: 'Sign in required' });
 };
@@ -119,7 +126,7 @@ app
   .prepare()
   .then(() => {
     const server = express();
-    const auth = createAuth(config.get('auth'));
+    const auth = createAuth(authConfig);
     const apiTarget = resolveApiTarget();
     if (auth.mode === 'dev') {
       console.warn('[auth] Development mode: no sign-in; the backend must have auth.dev.enabled=true');
@@ -146,7 +153,7 @@ app
       proxy(apiTarget, {
         proxyReqOptDecorator: (proxyReqOpts, srcReq) => {
           delete proxyReqOpts.headers.cookie;
-          const token = auth.bearer(srcReq);
+          const token = auth.bearer?.(srcReq);
           if (token) {
             proxyReqOpts.headers.authorization = `Bearer ${token}`;
           }
