@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1]
+
 ### Added
 
 - Server plugins: `arnold-plugin-api` and jars loaded from `/app/lib`, configured under `plugins.<name>`. Plugins can add
@@ -17,7 +19,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The server image accepts a command, e.g. `check /app/config/arnold.yml`; the default is unchanged.
+- The server image now has an entrypoint plus a default command (`server /app/config/arnold.yml`) and loads plugin jars
+  from `/app/lib`. Deployments that override the container command must pass the full Dropwizard command, e.g.
+  `server /app/config/arnold.yml` or `check /app/config/arnold.yml`; in Kubernetes use `args`, not `command`.
 
 ## [1.0.0]
 
@@ -42,5 +46,6 @@ First public release.
   longer fails, analytics writes are skipped and analytics endpoints return `503` (error `4002`). Deployments that use
   Elasticsearch must set `ELASTIC_ENABLED=true`.
 
-[Unreleased]: https://github.com/PhonePe/arnold/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/PhonePe/arnold/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/PhonePe/arnold/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/PhonePe/arnold/releases/tag/v1.0.0
