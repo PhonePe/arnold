@@ -221,7 +221,7 @@ serviceCoreConfiguration:
 
 aerospike:
   hosts: ${AEROSPIKE_HOSTS:-localhost}
-  port: 3000
+  port: ${AEROSPIKE_PORT:-3000}
   retries: 5
   sleepBetweenRetries: 500
   timeout: 500
