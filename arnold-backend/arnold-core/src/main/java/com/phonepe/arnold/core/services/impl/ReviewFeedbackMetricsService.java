@@ -452,8 +452,15 @@ public class ReviewFeedbackMetricsService {
 
     private <T> Map<String, Aggregation> aggregations(final String index, final Query query,
                                                       final TypeReference<T> type, final List<Aggregator> aggregators) {
-        final var search = storageManager.search(index, query, type, List.of(), aggregators, 0, 0);
-        return search == null || search.getAggregations() == null ? Map.of() : search.getAggregations();
+        try {
+            final var search = storageManager.search(index, query, type, List.of(), aggregators, 0, 0);
+            return search == null || search.getAggregations() == null ? Map.of() : search.getAggregations();
+        } catch (RuntimeException error) {
+            if (PersonaMetricsService.indexMissing(error)) {
+                return Map.of();
+            }
+            throw error;
+        }
     }
 
     private static StatsAggregation stats(final Aggregation aggregation) {
@@ -487,8 +494,16 @@ public class ReviewFeedbackMetricsService {
                 RangeQuery.builder().field("mergedAt").from(start).includeLower(true).build())).build();
         final var ids = new ArrayList<String>();
         for (var offset = 0; offset < MAX_MERGED_REQUESTS; offset += MERGED_PAGE) {
-            final List<MergeRequestDocument> page = storageManager.searchEntities(SearchIndexReferences.CHANGE_REQUESTS, query,
-                    new TypeReference<MergeRequestDocument>() { }, List.of(), MERGED_PAGE, offset);
+            final List<MergeRequestDocument> page;
+            try {
+                page = storageManager.searchEntities(SearchIndexReferences.CHANGE_REQUESTS, query,
+                        new TypeReference<MergeRequestDocument>() { }, List.of(), MERGED_PAGE, offset);
+            } catch (RuntimeException error) {
+                if (PersonaMetricsService.indexMissing(error)) {
+                    break;
+                }
+                throw error;
+            }
             page.forEach(mr -> ids.add(mr.id()));
             if (page.size() < MERGED_PAGE) {
                 break;

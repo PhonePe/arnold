@@ -55,6 +55,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -71,6 +72,18 @@ class ReviewFeedbackMetricsServiceTest {
         storageManager = mock(ESStorageManager.class);
         service = new ReviewFeedbackMetricsService(storageManager,
                 new com.phonepe.arnold.core.ArnoldCoreConfiguration());
+    }
+
+    @Test
+    void testMetrics_shouldReturnEmptyMetricsBeforeIndicesAreCreated() {
+        final var missing = new ElasticsearchException("type=index_not_found_exception");
+        doThrow(missing).when(storageManager).search(anyString(), any(), any(), anyList(), anyList(), anyInt(), anyInt());
+        doThrow(missing).when(storageManager).searchEntities(anyString(), any(), any(), anyList(), anyInt(), anyInt());
+
+        final var response = service.metrics(MONDAY, MONDAY + ReviewFeedbackMetricsService.DAY_MS, Map.of(), View.ALL);
+
+        assertEquals(0, response.arnold().total());
+        assertEquals(Map.of(), response.runs().status());
     }
 
     @Test
