@@ -71,11 +71,13 @@ public class CopilotConnectionService {
 
     public List<Model> models(final String user) {
         final var connection = executionConnectionId(user);
-        final var credential = executionToken(user, connection);
         try {
+            final var credential = executionToken(user, connection);
             final var result = github.models(credential.accessToken());
             requireConnection(load(user).value().credential(), connection);
             return result;
+        } catch (CopilotTokenCipher.UnreadableCredentialException failure) {
+            throw ArnoldError.raise(ArnoldErrorCode.FORBIDDEN_ERROR).build();
         } catch (CopilotClientFailure failure) {
             throw ArnoldError.raise(ArnoldErrorCode.CLIENT_FAILURE).build();
         }
