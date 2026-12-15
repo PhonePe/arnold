@@ -179,6 +179,18 @@ class AnalysisOrchestratorImplTest {
     }
 
     @Test
+    void testRecordPersonaCompletion_shouldNotify_whenExporterFails() {
+        stored.set(new AnalysisRun("run", "gitlab:42:12", List.of("improve"), "user-1", "running", Map.of(), 1, 1));
+        doThrow(new IllegalStateException("Exporter unavailable")).when(signals).publish(any(ExportEvent.class));
+
+        orchestrator.recordPersonaCompletion("gitlab:42:12",
+                new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED, null));
+
+        assertEquals("completed", stored.get().status());
+        verify(signals).publish(any(NotificationRequested.class));
+    }
+
+    @Test
     void testRecordPersonaCompletion_shouldRetryNotification_whenDeliveryFailsAfterCompletion() {
         stored.set(new AnalysisRun("run", "gitlab:42:12", List.of("improve"), "user-1", "running", Map.of(), 1, 1));
         final var result = new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED, null);

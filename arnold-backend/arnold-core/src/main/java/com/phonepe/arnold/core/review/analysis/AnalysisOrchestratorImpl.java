@@ -136,8 +136,12 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
                 publishUsage(run, result);
                 if (completed) {
                     completeStateMachine(next);
-                    signals.publish(new ExportEvent("analysis_completed:" + next.id(), next.updatedAt(),
-                            "arnold.analysis.completed", "v1", Map.of("runId", next.id())));
+                    try {
+                        signals.publish(new ExportEvent("analysis_completed:" + next.id(), next.updatedAt(),
+                                "arnold.analysis.completed", "v1", Map.of("runId", next.id())));
+                    } catch (RuntimeException e) {
+                        log.warn("Failed to export analysis completion for run {}", next.id(), e);
+                    }
                     notifyFinished(next);
                 }
                 return;
