@@ -38,6 +38,7 @@ import { executionBlocker, pickDefaultExecution } from '@/lib/execution-options.
 import { groupStartHistoryHref, historyRunHref, runPersonaIds } from '@/lib/analysis-navigation.mjs';
 import { useUser } from '@/components/layout/AppLayout';
 import { loadRunPage, mergeRunHistory } from '@/lib/run-history.mjs';
+import { changeReference } from '@/lib/setup-guide.mjs';
 
 const IMPROVE_PERSONA = 'improve';
 const AUTO_RESOLVE_DELAY_MS = 400;
@@ -689,7 +690,7 @@ function AnalyzeContent() {
             {status === 'resolve-error' ? <ErrorState className="mt-4" title="Could not resolve merge request or pull request" error={error} /> : null}
             {mergeRequest ? (
               <div className="mt-4 min-w-0 border border-ok bg-surface-2 p-4">
-                <div className="flex min-w-0 flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><h3 className="break-words font-display text-lg font-bold text-fg">{mergeRequest.title}</h3><p className="mt-1 break-words font-mono text-[11px] text-muted">{mergeRequest.repositoryPath} · {changeRef(mergeRequest)} · {mergeRequest.sourceBranch} → {mergeRequest.targetBranch}</p></div><Badge variant="success">Synchronized</Badge></div>
+                <div className="flex min-w-0 flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><h3 className="break-words font-display text-lg font-bold text-fg">{mergeRequest.title}</h3><p className="mt-1 break-words font-mono text-[11px] text-muted">{mergeRequest.repositoryPath} · {changeReference(mergeRequest)} · {mergeRequest.sourceBranch} → {mergeRequest.targetBranch}</p></div><Badge variant="success">Synchronized</Badge></div>
                 <Label className="mt-4 block">Description</Label>
                 <div className="mt-2 max-h-64 overflow-y-auto border border-border bg-surface p-3">
                   {mergeRequest.description ? <Markdown>{mergeRequest.description}</Markdown> : <p className="text-sm text-faint">No description provided.</p>}
@@ -817,7 +818,7 @@ function AnalyzeContent() {
                 </div>
               </div>
               <dl className="divide-y divide-border border-y border-border">
-                <div className="py-3"><dt className="font-mono text-xs text-muted">Scope</dt><dd className="mt-1 text-sm font-semibold text-fg">{scope === 'group' ? group?.name || 'MR group' : mergeRequest ? `${mergeRequest.title}` : 'Single MR'}</dd>{scope === 'single' && mergeRequest ? <p className="mt-0.5 font-mono text-[10px] text-muted">{mergeRequest.repositoryPath} · {changeRef(mergeRequest)}</p> : null}</div>
+                <div className="py-3"><dt className="font-mono text-xs text-muted">Scope</dt><dd className="mt-1 text-sm font-semibold text-fg">{scope === 'group' ? group?.name || 'MR group' : mergeRequest ? `${mergeRequest.title}` : 'Single MR'}</dd>{scope === 'single' && mergeRequest ? <p className="mt-0.5 font-mono text-[10px] text-muted">{mergeRequest.repositoryPath} · {changeReference(mergeRequest)}</p> : null}</div>
                 <div className="py-3"><dt className="font-mono text-xs text-muted">Workflow</dt><dd className="mt-1 text-sm font-semibold text-fg">{scope === 'group' ? 'Combined review' : 'Improve'}</dd></div>
                 <div className="py-3"><dt className="font-mono text-xs text-muted">Harness</dt><dd className="mt-1 text-sm font-semibold text-fg">{selectedHarness?.name || harness}</dd></div>
                 <div className="py-3"><dt className="font-mono text-xs text-muted">Model</dt><dd className="mt-1 break-all text-sm font-semibold text-fg">{executionReady ? selectedHarness?.models.find((option) => option.id === model)?.name || model || '—' : executionIssue}</dd></div>
