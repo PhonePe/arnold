@@ -15,6 +15,8 @@ pnpm dev
 
 Open [http://localhost:3000/](http://localhost:3000/). The development host and port are defined in `config/development.yaml`. Development runs with `auth.mode: dev` (no sign-in), which requires the backend to run with `auth.dev.enabled: true`.
 
+The UI verifies upstream HTTPS certificates in all environments. For a development backend or sign-in provider that uses a private CA, start the UI with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem pnpm dev`.
+
 ## Scripts
 
 | Command | Purpose |
@@ -97,4 +99,4 @@ docker run --rm -p 3000:3000 \
   arnold-ui:local
 ```
 
-Production verifies upstream TLS certificates. Register `{auth.publicUrl}/auth/callback/{providerId}` as the redirect URL with each sign-in provider, and set the same `sessionSecret` on the backend's `arnold-ui` JWT issuer.
+Register `{auth.publicUrl}/auth/callback/{providerId}` as the redirect URL with each sign-in provider, and set the same `sessionSecret` on the backend's `arnold-ui` JWT issuer.

@@ -28,8 +28,6 @@ const serverPort = config.get('server.port');
 const app = next({ dev, hostname: serverHost, port: serverPort });
 const handle = app.getRequestHandler();
 
-if (dev && authConfig.mode !== 'adapter') process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-
 const resolveApiTarget = () => {
   // In deployment, check for API URL in environment variables
   const apiUrl = process.env.ARNOLD_API_URL;
