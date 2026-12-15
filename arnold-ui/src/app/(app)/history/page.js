@@ -312,7 +312,7 @@ function HistoryContent() {
       linkedGroupDetail.current = null;
       verify = false;
       if (!terminalStatuses.has(linkedDetail.runStatus)) schedule();
-    } else if (selectedIsGroup) refresh();
+    } else if (selectedIsGroup) void refresh();
     else schedule();
     return () => {
       controller.abort();
