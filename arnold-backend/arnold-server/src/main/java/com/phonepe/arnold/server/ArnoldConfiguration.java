@@ -17,6 +17,8 @@
 package com.phonepe.arnold.server;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.livetheoogway.crudstore.aerospike.AerospikeConfiguration;
 import com.phonepe.arnold.core.ArnoldCoreConfiguration;
@@ -47,6 +49,7 @@ public class ArnoldConfiguration extends BaseConfiguration {
     /**
      * Settings of server plugins, keyed by plugin name; each plugin reads and validates its own section.
      */
+    @JsonSetter(nulls = Nulls.AS_EMPTY)
     private Map<String, JsonNode> plugins = Map.of();
 
 }

@@ -62,9 +62,9 @@ class PluginsTest {
     }
 
     @Test
-    void testConfigurationSource_shouldChainInLoadOrder_whenSeveralSourcePlugins() throws Exception {
+    void testConfigurationSource_shouldChainInNameOrder_whenSeveralSourcePlugins() throws Exception {
         final ConfigurationSourceProvider base = path -> new ByteArrayInputStream("base".getBytes(StandardCharsets.UTF_8));
-        final var source = new Plugins(List.of(new Source("-one"), named("plain"), new Source("-two")))
+        final var source = new Plugins(List.of(new Source("-two"), named("plain"), new Source("-one")))
                 .configurationSource(base);
 
         assertEquals("base-one-two", new String(source.open("x").readAllBytes(), StandardCharsets.UTF_8));

@@ -18,6 +18,7 @@ package com.phonepe.arnold.server.plugin;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.google.inject.Guice;
 import com.google.inject.Module;
 import com.google.inject.multibindings.OptionalBinder;
@@ -96,6 +97,12 @@ class PluginModuleTest {
 
     @Nested
     class Config {
+
+        @Test
+        void testConfig_shouldUseEmptySettings_whenYamlPluginsKeyHasNoValue() throws Exception {
+            final var config = Jackson.newObjectMapper(new YAMLFactory()).readValue("plugins:\n", ArnoldConfiguration.class);
+            assertTrue(config.getPlugins().isEmpty());
+        }
 
         @Test
         void testConfig_shouldReadAndValidateSection_whenPresent() {

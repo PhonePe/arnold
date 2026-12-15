@@ -59,6 +59,7 @@ Or build an image: `FROM ghcr.io/phonepe/arnold-server:<version>` and `COPY my-a
 - Each plugin's section is validated at startup; invalid settings stop the server with `Invalid configuration for
   plugins.<name>`.
 - The server logs every loaded plugin, and warns about `plugins.<name>` sections with no matching plugin.
+- Configuration-source plugins run in ascending plugin-name order. Each receives the source returned by the previous plugin.
 - Plugins run with the server's privileges. Only install jars you trust.
 
 The UI has matching extension points: a sign-in adapter and a configuration provider. See

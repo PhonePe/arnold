@@ -21,6 +21,7 @@ import com.phonepe.arnold.plugin.ConfigurationSourcePlugin;
 import io.dropwizard.configuration.ConfigurationSourceProvider;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.ServiceLoader;
@@ -55,11 +56,11 @@ public final class Plugins {
     }
 
     /**
-     * Applies every {@link ConfigurationSourcePlugin} in load order; each receives the source chosen so far.
+     * Applies every {@link ConfigurationSourcePlugin} in ascending plugin-name order; each receives the source chosen so far.
      */
     public ConfigurationSourceProvider configurationSource(final ConfigurationSourceProvider defaultSource) {
         var source = defaultSource;
-        for (final var plugin : loaded) {
+        for (final var plugin : loaded.stream().sorted(Comparator.comparing(ArnoldPlugin::name)).toList()) {
             if (plugin instanceof ConfigurationSourcePlugin sourcePlugin) {
                 source = sourcePlugin.configurationSource(source);
             }
