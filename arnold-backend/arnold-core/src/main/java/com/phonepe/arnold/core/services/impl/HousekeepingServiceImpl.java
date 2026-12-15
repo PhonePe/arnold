@@ -32,14 +32,10 @@ import com.phonepe.columbus.storage.models.result.SearchResult;
 import com.phonepe.arnold.core.guice.bindings.BindingNames;
 import com.phonepe.arnold.core.services.ScmMetadataService;
 import com.phonepe.arnold.core.services.HousekeepingService;
-import com.phonepe.columbus.search.query.term.TermQuery;
-import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import com.phonepe.arnold.models.es.BackfillResult;
 import com.phonepe.arnold.models.es.ProjectInfo;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument;
-import com.phonepe.arnold.models.es.SourceModelBackfillResult;
 import com.phonepe.arnold.models.request.BackfillRequest;
-import com.phonepe.arnold.models.request.SourceModelBackfillRequest;
 import com.phonepe.arnold.core.elastic.ESStorageManager;
 import com.phonepe.arnold.models.scm.Note;
 import com.phonepe.arnold.models.scm.Project;
@@ -78,8 +74,6 @@ public class HousekeepingServiceImpl implements HousekeepingService {
      */
     private static final int MAX_SAFE_OFFSET = 10_000;
 
-    private static final int MIGRATION_PAGE_SIZE = 500;
-
     private static final TypeReference<ReviewFeedbackDocument> DOC_TYPE = new TypeReference<>() {
     };
 
@@ -87,63 +81,6 @@ public class HousekeepingServiceImpl implements HousekeepingService {
     private final ESStorageManager esStorageManager;
     @Named(BindingNames.ASYNC_TASK_EXECUTOR)
     private final ExecutorService asyncTaskExecutor;
-    private final AerospikeAnalysisRunStore analysisRuns;
-
-    @Override
-    public SourceModelBackfillResult backfillSourceModel(final SourceModelBackfillRequest request) {
-        // Read the whole batch before writing so corrected documents cannot shift the offset window.
-        final var worklist = readAll(recordedSourceModel(request.getRecordedModel()), request.getLimit());
-        // "" marks a run with no differing copilot selection, so each run is read once.
-        final var selected = new HashMap<String, String>();
-        final var failed = new ArrayList<String>();
-        var corrected = 0;
-        for (final var doc : worklist) {
-            try {
-                final var model = selected.computeIfAbsent(doc.getAnalysisRunId(), id -> analysisRuns
-                        .selectedCopilotModel(id)
-                        .filter(m -> !m.equals(request.getRecordedModel()))
-                        .orElse(""));
-                if (model.isEmpty()) {
-                    continue;
-                }
-                if (!request.isDryRun()) {
-                    esStorageManager.save(INDEX_REFERENCE, doc.documentId(),
-                            doc.toBuilder().sourceModel(model).build());
-                }
-                corrected++;
-            } catch (RuntimeException failure) {
-                log.warn("Could not correct sourceModel of {}", doc.documentId(), failure);
-                failed.add(doc.documentId());
-            }
-        }
-        final var skipped = worklist.size() - corrected - failed.size();
-        log.info("Source-model backfill: dryRun={}, matched={}, corrected={}, skipped={}, failed={}",
-                request.isDryRun(), worklist.size(), corrected, skipped, failed.size());
-        return new SourceModelBackfillResult(request.isDryRun(), worklist.size(), corrected, skipped, failed);
-    }
-
-    private static Query recordedSourceModel(final String model) {
-        return BoolQuery.builder()
-                .must(FieldExistsQuery.builder().field("analysisRunId").build())
-                .must(TermQuery.builder().field("sourceHarness.keyword").value("copilot").build())
-                .must(TermQuery.builder().field("sourceModel.keyword").value(model).build())
-                .build();
-    }
-
-    private List<ReviewFeedbackDocument> readAll(final Query query, final int limit) {
-        final var bounded = Math.max(1, Math.min(limit, MAX_SAFE_OFFSET));
-        final var sorts = List.<Sort>of(FieldSort.builder().field(SORT_FIELD).order(SortOrder.ASC).build());
-        final var worklist = new ArrayList<ReviewFeedbackDocument>();
-        while (worklist.size() < bounded) {
-            final var page = readPage(query, sorts,
-                    Math.min(MIGRATION_PAGE_SIZE, bounded - worklist.size()), worklist.size());
-            worklist.addAll(page);
-            if (page.isEmpty()) {
-                break;
-            }
-        }
-        return worklist;
-    }
 
     @Override
     public BackfillResult backfillReviewFeedback(final BackfillRequest request) {

@@ -167,15 +167,6 @@ no run, and a null head SHA. Check `outcome`, not `state`, to distinguish failur
   ledger (`flowJobUsageSet`). `cacheReadTokens` is a subset of `inputTokens`.
 - `GET /personas/v1/{personaId}/metrics` and `/personas/v1/metrics/summary`: per-persona runs, findings and acceptance.
 
-#### Optional data repairs
-
-These `superadmin` endpoints default to dry-run and never run automatically. Validate a bounded batch before
-enabling writes:
-
-- `PUT /housekeeping/v1/backfill/source-model` with JSON `{"dryRun":true,"recordedModel":"<incorrect-model>","limit":1000}`
-  previews corrections to Copilot feedback attributed to the wrong model. It uses the analysis run's recorded
-  selection, skips missing or unchanged selections, and writes only when `dryRun` is `false`.
-
 ### GitHub Copilot
 
 Off by default. Users connect Copilot through device authorization (`/copilot-integrations/v1`); the analysis UI then

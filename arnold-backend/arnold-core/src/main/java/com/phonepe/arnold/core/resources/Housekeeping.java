@@ -16,13 +16,10 @@
 
 package com.phonepe.arnold.core.resources;
 
-import com.phonepe.arnold.core.auth.Roles;
 import com.phonepe.arnold.models.ArnoldResponse;
 import com.phonepe.arnold.core.services.HousekeepingService;
 import com.phonepe.arnold.models.es.BackfillResult;
-import com.phonepe.arnold.models.es.SourceModelBackfillResult;
 import com.phonepe.arnold.models.request.BackfillRequest;
-import com.phonepe.arnold.models.request.SourceModelBackfillRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -36,7 +33,6 @@ import static com.phonepe.arnold.core.common.Constants.BEARER_TOKEN;
 
 import javax.inject.Inject;
 import javax.validation.Valid;
-import javax.validation.constraints.NotNull;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.DefaultValue;
 import javax.ws.rs.GET;
@@ -79,13 +75,5 @@ public class Housekeeping {
     @RolesAllowed("backfill_review_feedback")
     public ArnoldResponse<BackfillResult> backfillReviewFeedback(@Valid final BackfillRequest request) {
         return ArnoldResponse.ok(housekeepingService.backfillReviewFeedback(request));
-    }
-
-    @PUT
-    @Path("/v1/backfill/source-model")
-    @RolesAllowed(Roles.SUPERADMIN)
-    public ArnoldResponse<SourceModelBackfillResult> backfillSourceModel(
-            @NotNull @Valid final SourceModelBackfillRequest request) {
-        return ArnoldResponse.ok(housekeepingService.backfillSourceModel(request));
     }
 }
