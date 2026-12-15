@@ -615,9 +615,10 @@ function AnalyzeContent() {
     );
   }
 
+  const providerName = providerLabel(mergeRequest?.provider);
   const reviewers = (mergeRequest?.reviewerIds || []).map((id, index) => ({
     id,
-    name: mergeRequest.reviewerNames[index] || `${providerLabel(mergeRequest.provider)} user ${id}`,
+    name: mergeRequest.reviewerNames[index] || `${providerName} user ${id}`,
   }));
   const availableReviewerCandidates = reviewerCandidates.filter((candidate) =>
     !mergeRequest?.reviewerIds.includes(candidate.id));
