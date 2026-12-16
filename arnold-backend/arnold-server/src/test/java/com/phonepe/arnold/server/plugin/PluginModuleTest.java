@@ -50,6 +50,7 @@ class PluginModuleTest {
     private static final ModelCatalog DEFAULT = List::of;
 
     public record Settings(@NotBlank String token) { }
+    public record PortSettings(int port) { }
 
     private Environment environment;
 
@@ -145,14 +146,17 @@ class PluginModuleTest {
 
         @Test
         void testConfig_shouldFailStartup_whenSectionHasWrongShape() {
-            final var module = module(Map.of("auth", MAPPER.valueToTree(Map.of("token", List.of(1)))),
+            final var secret = "dummy-secret-not-for-logs";
+            final var module = module(Map.of("auth", MAPPER.valueToTree(Map.of("port", secret))),
                     plugin("auth", context -> {
-                        context.config(Settings.class);
+                        context.config(PortSettings.class);
                         return List.of();
                     }));
 
             final var error = assertThrows(Exception.class, () -> Guice.createInjector(module));
-            assertTrue(messages(error).contains("Invalid configuration for plugins.auth"), messages(error));
+            final var diagnostic = messages(error);
+            assertTrue(diagnostic.contains("plugins.auth.port: expected int"), diagnostic);
+            assertFalse(diagnostic.contains(secret));
         }
 
         private static String messages(final Throwable error) {

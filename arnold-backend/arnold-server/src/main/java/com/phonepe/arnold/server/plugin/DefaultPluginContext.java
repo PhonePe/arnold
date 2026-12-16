@@ -18,6 +18,7 @@ package com.phonepe.arnold.server.plugin;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import com.phonepe.arnold.plugin.PluginContext;
 import io.dropwizard.setup.Environment;
 
@@ -46,8 +47,19 @@ class DefaultPluginContext implements PluginContext {
         final T value;
         try {
             value = environment.getObjectMapper().treeToValue(node, type);
+        } catch (final MismatchedInputException e) {
+            final var path = new StringBuilder("plugins.").append(name);
+            for (final var field : e.getPath()) {
+                if (field.getFieldName() != null) {
+                    path.append('.').append(field.getFieldName());
+                } else {
+                    path.append('[').append(field.getIndex()).append(']');
+                }
+            }
+            final var expected = e.getTargetType() == null ? type : e.getTargetType();
+            throw new IllegalArgumentException("Invalid configuration for " + path + ": expected " + expected.getSimpleName());
         } catch (final JsonProcessingException e) {
-            throw new IllegalArgumentException("Invalid configuration for plugins." + name + ": " + e.getOriginalMessage(), e);
+            throw new IllegalArgumentException("Invalid configuration for plugins." + name + ": expected " + type.getSimpleName());
         }
         final var violations = environment.getValidator().validate(value);
         if (!violations.isEmpty()) {
