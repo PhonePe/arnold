@@ -18,9 +18,20 @@ package com.phonepe.arnold.core.provider.github;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.phonepe.arnold.core.ArnoldCoreConfiguration;
 import com.phonepe.arnold.core.config.GitHubConfiguration;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
+import com.phonepe.arnold.core.model.vcs.ChangeRequestSync;
+import com.phonepe.arnold.core.model.vcs.MergeRequestRole;
+import com.phonepe.arnold.core.model.vcs.VersionControlCredential;
+import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
+import com.phonepe.arnold.core.services.ChangeRequestService;
+import com.phonepe.arnold.core.services.MergeQueueService;
+import com.phonepe.arnold.core.services.ProviderIdentityService;
+import com.phonepe.arnold.core.services.UserMergeRequestService;
+import com.phonepe.arnold.core.services.VersionControlSyncService;
+import com.phonepe.arnold.core.sync.RepositoryChangeRequestImporter;
 import com.phonepe.arnold.models.comment.CreateDiscussionRequest;
 import com.phonepe.arnold.models.comment.DiscussionPosition;
 import com.phonepe.arnold.models.comment.PublishReviewRequest;
@@ -28,16 +39,20 @@ import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Optional;
+import java.util.Set;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
@@ -47,9 +62,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 class GitHubClientTest {
 
+    private static final VersionControlCredential CONNECTED = new VersionControlCredential("github:u", "u",
+            VersionControlProviderType.GITHUB, "APP", "user-token", null, "2", "bob", Set.of(), null, "connected", 0, 0);
     private static final String PULL = """
             {"id":555,"number":7,"title":"Add cache","body":"Speeds up reads","state":"open","draft":false,
              "html_url":"%s/acme/api/pull/7","merged_at":null,"closed_at":null,
@@ -107,6 +131,69 @@ class GitHubClientTest {
         final var error = assertThrows(ArnoldError.class,
                 () -> client.resolvePullRequest("https://evil.example.com/acme/api/pull/7", "token"));
         assertEquals(ArnoldErrorCode.WRONG_INPUT_ERROR, error.getErrorCode());
+    }
+
+    @Test
+    void testOnboarding_shouldImportOnlyQualifyingInstalledBaseRepositoriesAcrossBoundedPages() {
+        final var query = urlPathEqualTo("/api/v3/search/issues");
+        final var since = Instant.parse("2026-01-01T00:00:00Z");
+        final var closed = "is:closed updated:>=" + since;
+        final var historyPage = "{\"items\":[{\"html_url\":\"" + server.baseUrl() + "/acme/api/pull/7\"}]}";
+        server.stubFor(get(query).atPriority(10).willReturn(aResponse().withBody("{\"items\":[]}")));
+        server.stubFor(get(query).withQueryParam("q", equalTo("is:pr reviewed-by:@me " + closed))
+                .willReturn(aResponse().withBody(historyPage)
+                        .withHeader("Link", "<" + server.baseUrl() + "/page2>; rel=\"next\"")));
+        server.stubFor(get("/page2").willReturn(aResponse().withBody(historyPage)
+                .withHeader("Link", "<" + server.baseUrl() + "/page3>; rel=\"next\"")));
+        server.stubFor(get(query).withQueryParam("q", equalTo("is:pr assignee:@me is:open"))
+                .willReturn(aResponse().withBody("{\"items\":[{\"html_url\":\"" + server.baseUrl()
+                        + "/outside/api/pull/8\"}]}")));
+        final var pr = PULL.formatted(server.baseUrl()).replace("\"sha\":\"head-sha\"",
+                "\"sha\":\"head-sha\",\"repo\":{\"id\":12,\"full_name\":\"fork/api\"}");
+        server.stubFor(get("/api/v3/repos/acme/api/pulls/7").willReturn(aResponse().withBody(pr
+                .replace("\"merged_at\":null", "\"merged_at\":\"2026-01-02T00:00:00Z\""))));
+        server.stubFor(get("/api/v3/repos/outside/api/pulls/8").willReturn(aResponse().withBody(pr
+                .replace("acme/api", "outside/api").replace("\"id\":42", "\"id\":99").replace("\"number\":7", "\"number\":8"))));
+        final var integration = mock(GitHubIntegration.class);
+        when(integration.client()).thenReturn(client);
+        when(integration.installedOn("acme/api")).thenReturn(true);
+        final var sync = mock(VersionControlSyncService.class);
+        when(sync.synchronize(any(ChangeRequestSync.class))).thenReturn(true);
+        final var associations = mock(UserMergeRequestService.class);
+        final var identities = mock(ProviderIdentityService.class);
+        when(identities.findUserId(VersionControlProviderType.GITHUB, "2")).thenReturn(Optional.of("u"));
+        final var importer = new RepositoryChangeRequestImporter(mock(ChangeRequestService.class), sync, associations,
+                identities, mock(MergeQueueService.class));
+        final var service = new GitHubOnboardingService(integration, importer, new ArnoldCoreConfiguration(), null);
+        service.importChanges(CONNECTED, since);
+
+        final var change = ArgumentCaptor.forClass(ChangeRequestSync.class);
+        verify(sync).synchronize(change.capture());
+        assertEquals("github:42:7", change.getValue().changeRequest().id());
+        assertEquals(ChangeRequestSync.Action.MERGED, change.getValue().action());
+        verify(associations).upsert(eq("u"), any(), eq(Set.of(MergeRequestRole.REVIEWER, MergeRequestRole.ASSIGNEE)),
+                anyLong());
+        verify(integration).installedOn("outside/api");
+        server.verify(1, getRequestedFor(urlEqualTo("/api/v3/repos/acme/api/pulls/7")));
+        server.verify(8, getRequestedFor(query).withHeader("Authorization", equalTo("Bearer user-token")));
+        server.verify(1, getRequestedFor(urlEqualTo("/page2")));
+        server.verify(0, getRequestedFor(urlEqualTo("/page3")));
+    }
+
+    @Test
+    void testOnboarding_shouldNotDiscoverRepositories_whenUserHasNoQualifyingChanges() {
+        server.stubFor(get(urlPathEqualTo("/api/v3/search/issues"))
+                .willReturn(aResponse().withBody("{\"items\":[]}")));
+        final var integration = mock(GitHubIntegration.class);
+        when(integration.client()).thenReturn(client);
+        final var importer = mock(RepositoryChangeRequestImporter.class);
+        final var service = new GitHubOnboardingService(integration, importer, new ArnoldCoreConfiguration(), null);
+        service.importChanges(CONNECTED, Instant.EPOCH);
+
+        assertEquals(8, server.getAllServeEvents().size());
+        verify(importer).reconcileQueues(Set.of());
+        verify(integration).client();
+        verifyNoMoreInteractions(importer, integration);
     }
 
     @Test

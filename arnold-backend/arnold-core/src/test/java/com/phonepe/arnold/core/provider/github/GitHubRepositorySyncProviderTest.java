@@ -93,7 +93,7 @@ class GitHubRepositorySyncProviderTest {
         config.setAppId(99);
         config.setPrivateKey(privateKey());
         final var client = new GitHubClient(config, new ObjectMapper(), new OkHttpClient(), Clock.systemUTC());
-        final var integration = new GitHubIntegration(config, client, new ObjectMapper(), null, null, null, null);
+        final var integration = new GitHubIntegration(config, client, new ObjectMapper(), null, null, null, null, null);
         changeRequests = mock(ChangeRequestService.class);
         sync = mock(VersionControlSyncService.class);
         userMergeRequests = mock(UserMergeRequestService.class);
@@ -187,7 +187,7 @@ class GitHubRepositorySyncProviderTest {
         config.setClientSecret("secret");
         config.setCallbackUrl("https://arnold.example.com/cb");
         final var integration = new GitHubIntegration(config, mock(GitHubClient.class), new ObjectMapper(), null,
-                null, null, null);
+                null, null, null, null);
         assertFalse(new GitHubRepositorySyncProvider(integration, null, RepositorySyncConfiguration.defaults()).available());
     }
 

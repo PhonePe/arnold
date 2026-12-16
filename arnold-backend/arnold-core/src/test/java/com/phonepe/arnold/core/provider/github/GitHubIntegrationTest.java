@@ -49,6 +49,7 @@ class GitHubIntegrationTest {
     private AerospikeVersionControlCredentialStore credentials;
     private AerospikeOAuthStateStore states;
     private GitHubIntegration integration;
+    private final GitHubOnboardingService onboarding = mock(GitHubOnboardingService.class);
 
     @BeforeEach
     void setUp() {
@@ -61,7 +62,8 @@ class GitHubIntegrationTest {
         client = mock(GitHubClient.class);
         credentials = mock(AerospikeVersionControlCredentialStore.class);
         states = mock(AerospikeOAuthStateStore.class);
-        integration = new GitHubIntegration(config, client, new ObjectMapper(), credentials, states, null, null);
+        integration = new GitHubIntegration(config, client, new ObjectMapper(), credentials, states, null, null,
+                () -> onboarding);
     }
 
     @Test
@@ -90,10 +92,13 @@ class GitHubIntegrationTest {
 
         assertThrows(ArnoldError.class, () -> integration.connect("u1", "code", "s"));
         verify(client, never()).exchangeCode(any());
+        verify(onboarding, never()).schedule(any());
     }
 
     @Test
     void connectStoresUserToServerToken() {
+        config.setAppId(10);
+        config.setPrivateKey("configured");
         when(states.getWithVersion("s")).thenReturn(Optional.of(Versioned.of(
                 new OAuthState("s", "u1", VersionControlProviderType.GITHUB, Long.MAX_VALUE, false), 1L)));
         when(client.exchangeCode("code")).thenReturn(new GitHubClient.OAuthToken("ghu", "ghr", 5L, ""));
@@ -107,6 +112,7 @@ class GitHubIntegrationTest {
         verify(credentials).create(stored.capture());
         assertEquals("github:u1", stored.getValue().id());
         assertEquals("ghr", stored.getValue().refreshToken());
+        verify(onboarding).schedule("u1");
     }
 
     @Test

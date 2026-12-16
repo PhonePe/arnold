@@ -182,10 +182,12 @@ public class GitLabCallbackServiceImpl implements GitLabCallbackService {
     private void processMergeRequest(final GitLabWebhookRequest request) {
         final var attributes = required(request.attributes());
         final var project = required(request.project());
-        if (project.id() <= 0 || attributes.iid() <= 0) {
+        final var targetId = value(attributes.targetProjectId(), project.id());
+        if (targetId <= 0 || attributes.iid() <= 0) {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
         }
-        final var repositoryId = Long.toString(project.id());
+        final var repositoryId = Long.toString(targetId);
+        final var target = attributes.target() != null ? attributes.target() : targetId == project.id() ? project : null;
         final var id = ChangeRequestRecord.key(VersionControlProviderType.GITLAB, repositoryId, attributes.iid());
         final var previous = changeRequestService.record(id).orElse(null);
         final var now = System.currentTimeMillis();
@@ -197,7 +199,8 @@ public class GitLabCallbackServiceImpl implements GitLabCallbackService {
                 ? prior(previous, ChangeRequestRecord::draft, false) : isDraft(title));
         final var current = new ChangeRequestRecord(id, VersionControlProviderType.GITLAB, repositoryId,
                 attributes.id() == 0 ? prior(previous, ChangeRequestRecord::providerId, null) : Long.toString(attributes.id()),
-                attributes.iid(), value(project.pathWithNamespace(), prior(previous, ChangeRequestRecord::repositoryPath, null)),
+                attributes.iid(), value(target == null ? null : target.pathWithNamespace(),
+                        prior(previous, ChangeRequestRecord::repositoryPath, null)),
                 title, description(request, previous),
                 value(attributes.url(), prior(previous, ChangeRequestRecord::webUrl, null)),
                 value(attributes.sourceBranch(), prior(previous, ChangeRequestRecord::sourceBranch, null)),

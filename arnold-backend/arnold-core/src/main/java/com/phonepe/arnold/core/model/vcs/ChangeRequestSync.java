@@ -16,7 +16,11 @@
 
 package com.phonepe.arnold.core.model.vcs;
 
-public record ChangeRequestSync(ChangeRequestRecord changeRequest, Action action, String actor) {
+public record ChangeRequestSync(ChangeRequestRecord changeRequest, Action action, String actor, String observedUserId) {
+    public ChangeRequestSync(ChangeRequestRecord changeRequest, Action action, String actor) {
+        this(changeRequest, action, actor, null);
+    }
+
     /**
      * @return the lifecycle action implied by moving from {@code previous} (null when unknown) to {@code current}
      */

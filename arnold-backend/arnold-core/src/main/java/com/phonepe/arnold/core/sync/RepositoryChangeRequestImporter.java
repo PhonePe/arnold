@@ -117,13 +117,19 @@ public class RepositoryChangeRequestImporter {
      * @return false when the stored change request is newer and nothing was written
      */
     public boolean upsert(final ChangeRequestRecord current, final Set<String> affectedUsers) {
+        return upsert(current, affectedUsers, null);
+    }
+
+    /** A submitted review can qualify the user even after GitHub removes them from requested_reviewers. */
+    public boolean upsert(final ChangeRequestRecord current, final Set<String> affectedUsers,
+                          final String reviewedByUser) {
         final var previous = changeRequests.record(current.id()).orElse(null);
         final var record = previous == null ? current : current.withProjectArchived(previous.projectArchived());
         if (!syncService.synchronize(new ChangeRequestSync(record, ChangeRequestSync.actionFor(previous, record),
                 null))) {
             return false;
         }
-        affectedUsers.addAll(associate(record));
+        affectedUsers.addAll(associate(record, reviewedByUser));
         return true;
     }
 
@@ -137,8 +143,11 @@ public class RepositoryChangeRequestImporter {
         });
     }
 
-    private Set<String> associate(final ChangeRequestRecord changeRequest) {
+    private Set<String> associate(final ChangeRequestRecord changeRequest, final String reviewedByUser) {
         final var roles = new HashMap<String, Set<MergeRequestRole>>();
+        if (reviewedByUser != null) {
+            roles.put(reviewedByUser, EnumSet.of(MergeRequestRole.REVIEWER));
+        }
         addRole(roles, changeRequest.provider(), changeRequest.authorId(), MergeRequestRole.AUTHOR);
         changeRequest.assigneeIds().forEach(id -> addRole(roles, changeRequest.provider(), id,
                 MergeRequestRole.ASSIGNEE));

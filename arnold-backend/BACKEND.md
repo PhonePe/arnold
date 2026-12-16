@@ -112,6 +112,18 @@ every `repositorySync.intervalSeconds` (default 300).
 Endpoints: `GET /repository-syncs/v1/status`, `GET|POST /admin/v1/repository-sync` (superadmin). Env:
 `ARNOLD_REPOSITORY_SYNC_ENABLED`, `ARNOLD_REPOSITORY_SYNC_INTERVAL_SECONDS`, `ARNOLD_GITLAB_SYNC_GROUPS`.
 
+### Historical forge catalog migration
+
+Deploy the additive catalog storage and live observation code to **all** MR writers first. Then set
+`ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED=true` (`forgeCatalogBackfillEnabled` in core configuration, default `false`)
+on at least one backend replica. The elected worker scans the local Aerospike change-request set, including closed
+and merged changes, without importing MRs or sending notifications. Cluster control record
+`migration:forge-catalog-backfill-v1` holds the next partition; value `4096` means the local scan finished. A restart
+resumes at the last durable checkpoint. The flag can be disabled afterwards. Enrichment runs independently of the flag:
+local scan completion does not mean all current project/group relationships could be resolved. Without a GitLab
+service token, the scan looks up an Arnold user already associated with that MR and records only their ID as a hint
+for an authorized lookup. It does not search unrelated users or copy credentials.
+
 ### Built-in personas
 
 The persona catalog and analysis selection read only from Aerospike. Contributors can edit, publish and unpublish

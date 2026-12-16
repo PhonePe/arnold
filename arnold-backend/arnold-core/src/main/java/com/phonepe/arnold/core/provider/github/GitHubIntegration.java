@@ -36,6 +36,7 @@ import com.google.common.util.concurrent.Striped;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.inject.Inject;
+import javax.inject.Provider;
 import javax.inject.Singleton;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -67,6 +68,7 @@ public class GitHubIntegration {
     private final AerospikeOAuthStateStore states;
     private final UserService users;
     private final ProviderIdentityService identities;
+    private final Provider<GitHubOnboardingService> onboarding;
     private final SecureRandom random = new SecureRandom();
     private final Map<String, GitHubClient.OAuthToken> installationTokens = new ConcurrentHashMap<>();
     private final Striped<Lock> installationTokenLocks = Striped.lazyWeakLock(32);
@@ -79,20 +81,23 @@ public class GitHubIntegration {
     public GitHubIntegration(final ArnoldCoreConfiguration configuration, final ObjectMapper mapper,
                              final AerospikeVersionControlCredentialStore credentials,
                              final AerospikeOAuthStateStore states, final UserService users,
-                             final ProviderIdentityService identities) {
+                             final ProviderIdentityService identities, final Provider<GitHubOnboardingService> onboarding) {
         this(configuration.getGithubConfiguration() == null ? new GitHubConfiguration()
-                        : configuration.getGithubConfiguration(), null, mapper, credentials, states, users, identities);
+                        : configuration.getGithubConfiguration(), null, mapper, credentials, states, users, identities,
+                onboarding);
     }
 
     GitHubIntegration(final GitHubConfiguration config, final GitHubClient client, final ObjectMapper mapper,
                       final AerospikeVersionControlCredentialStore credentials, final AerospikeOAuthStateStore states,
-                      final UserService users, final ProviderIdentityService identities) {
+                      final UserService users, final ProviderIdentityService identities,
+                      final Provider<GitHubOnboardingService> onboarding) {
         this.config = config;
         this.client = client != null ? client : new GitHubClient(config, mapper);
         this.credentials = credentials;
         this.states = states;
         this.users = users;
         this.identities = identities;
+        this.onboarding = onboarding;
         this.clock = Clock.systemUTC();
         this.userCredentials = new OAuthCredentialManager(credentials, VersionControlProviderType.GITHUB,
                 config.getTokenRefreshBufferMs(), refreshToken -> {
@@ -241,6 +246,13 @@ public class GitHubIntegration {
         if (identities != null) {
             identities.link(VersionControlProviderType.GITHUB, Long.toString(user.id()), userId);
         }
+        if (appConfigured()) {
+            try {
+                onboarding.get().schedule(userId);
+            } catch (RuntimeException failure) {
+                log.warn("Could not schedule GitHub onboarding for {}", userId, failure);
+            }
+        }
         return new VersionControlIntegrationResponse(true, VersionControlProviderType.GITHUB.name(),
                 credential.credentialType(), credential.providerUserId(), credential.providerUsername(),
                 credential.scopes(), credential.expiresAt(), credential.status());
@@ -249,6 +261,10 @@ public class GitHubIntegration {
     public VersionControlCredential validCredential(final String userId) {
         requireConfigured();
         return userCredentials.valid(userId);
+    }
+
+    boolean installedOn(final String repositoryPath) {
+        return asApp(() -> client.installationId(repositoryPath, app())) > 0;
     }
 
     /**
@@ -286,6 +302,14 @@ public class GitHubIntegration {
             final var app = app();
             return client.installationToken(client.installationId(fullName, app),
                     java.util.List.of(fullName.substring(fullName.indexOf('/') + 1)), app);
+        });
+    }
+
+    public String installationToken(final String fullName, final long repositoryId) {
+        requireConfigured();
+        return cachedInstallationToken("repository:" + repositoryId + ":" + fullName, () -> {
+            final var app = app();
+            return client.repositoryInstallationToken(client.installationId(fullName, app), repositoryId, app);
         });
     }
 

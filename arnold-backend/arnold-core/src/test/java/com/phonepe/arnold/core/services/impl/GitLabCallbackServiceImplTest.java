@@ -80,6 +80,18 @@ class GitLabCallbackServiceImplTest {
     }
 
     @Test
+    void testProcess_shouldUseTargetProject_whenMergeRequestComesFromFork() throws Exception {
+        process("fork", """
+                {"object_kind":"merge_request","project":{"id":10,"path_with_namespace":"fork/repo"},
+                 "object_attributes":{"id":200,"iid":7,"target_project_id":17,
+                   "target":{"id":17,"path_with_namespace":"org/repo"}}}
+                """);
+        final var mr = capturedMr();
+        assertEquals("gitlab:17:7", mr.id());
+        assertEquals("org/repo", mr.repositoryPath());
+    }
+
+    @Test
     void testProcess_shouldUseDetailedStatusAndProviderDates_whenWebhookReportsCoarseMergeability() throws Exception {
         for (final var status : List.of("not_approved", "ci_must_pass", "mergeable", "")) {
             process(status, """
