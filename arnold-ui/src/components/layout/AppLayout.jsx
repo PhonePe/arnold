@@ -464,7 +464,8 @@ export function AppLayout({ children }) {
     reconnectProviders,
   }), [setup, harnesses, repositorySync, gitLabAuthRequired, integrationExpired, reconnectProviders]);
   const onCallbackRoute = OAUTH_CALLBACK_PATHS.has(pathname);
-  const guideSuppressed = onCallbackRoute || isAdminRoute || pathname === '/settings';
+  const copilotRequired = setup?.copilot?.enabled && !setup.copilot.connected;
+  const guideSuppressed = !copilotRequired && (isAdminRoute || pathname === '/settings');
   const showSetupGuide = Boolean(setup) && !starting && !onCallbackRoute && (
     guideRequested || (!guideSuppressed && (setupGuide.blocking || (setupGuide.pending && !guideDismissed)))
   );
