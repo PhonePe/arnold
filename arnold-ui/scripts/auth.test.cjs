@@ -45,13 +45,19 @@ test('a configured adapter receives its settings and must supply both guards', (
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arnold-auth-'));
   t.after(() => fs.rmSync(dir, { recursive: true }));
   const adapter = path.join(dir, 'adapter.cjs');
-  fs.writeFileSync(adapter, 'module.exports = ({ label }) => ({ routes: () => label, guardPage() {}, guardApi() {} });');
+  fs.writeFileSync(adapter, `module.exports = (settings) => ({
+    settings,
+    routes() { return this.settings.label; },
+    guardPage() { return this.settings.label; },
+    guardApi() { return this.settings.label; },
+  });`);
   const incomplete = path.join(dir, 'incomplete.cjs');
   fs.writeFileSync(incomplete, 'module.exports = () => ({ routes() {}, guardPage() {} });');
 
   assert.throws(() => createAuth({ mode: 'adapter', adapter: './adapter.cjs' }), /absolute module path/);
   assert.throws(() => createAuth({ mode: 'adapter', adapter: incomplete }), /guardApi/);
-  assert.equal(createAuth({ mode: 'adapter', adapter, adapterConfig: { label: 'custom' } }).routes(), 'custom');
+  const auth = createAuth({ mode: 'adapter', adapter, adapterConfig: { label: 'custom' } });
+  for (const method of [auth.routes, auth.guardPage, auth.guardApi]) assert.equal(method(), 'custom');
 });
 
 test('session cookie is exposed as bearer only when valid', () => {

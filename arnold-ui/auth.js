@@ -227,12 +227,14 @@ function createAuth(settings) {
     const factory = require(settings.adapter);
     if (typeof factory !== 'function') throw new Error('auth.adapter must export a factory');
     const adapter = factory(settings.adapterConfig || {});
+    const auth = { mode };
     for (const method of ['routes', 'guardPage', 'guardApi']) {
       if (typeof adapter?.[method] !== 'function') {
         throw new Error(`auth.adapter must implement ${method}`);
       }
+      auth[method] = adapter[method].bind(adapter);
     }
-    return { mode, routes: adapter.routes, guardPage: adapter.guardPage, guardApi: adapter.guardApi };
+    return auth;
   }
   const publicUrl = (settings.publicUrl || 'http://localhost:3000').replace(/\/$/, '');
   const secure = settings.secureCookies ?? publicUrl.startsWith('https://');
