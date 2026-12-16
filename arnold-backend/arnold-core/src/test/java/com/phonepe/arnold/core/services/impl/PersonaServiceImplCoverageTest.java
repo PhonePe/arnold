@@ -44,6 +44,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PersonaServiceImplCoverageTest {
+    private static final String SANJAY = "owner-1";
+    private static final String TUSHAR = "owner-2";
     private static final PersonaPolicy POLICY = new PersonaPolicy(1, "Review contracts.", List.of(), List.of(),
             List.of());
 
@@ -70,15 +72,51 @@ class PersonaServiceImplCoverageTest {
 
         final var ids = service.list("user-1").stream().map(response -> response.id()).toList();
 
-        assertEquals(List.of("netra", "hayai", "kozo", "shinrai", "mine", "new", "old").size(), ids.size());
-        assertEquals(List.of("mine", "new", "old"), ids.subList(4, 7));
+        assertEquals(List.of("mine", "new", "old"), ids);
+    }
+
+    private static PersonaRecord builtIn(final String id, final PersonaStatus status) {
+        return new PersonaRecord(id, "Name " + id, "Summary", "", POLICY, List.of(), SANJAY,
+                List.of(SANJAY, TUSHAR), status, 1, 0, 0, true);
     }
 
     @Test
-    void testGet_shouldReturnBuiltIn_withoutHittingStore() {
-        assertEquals("Netra", service.get("user-1", "netra").name());
-        assertTrue(service.get("user-1", "hayai").systemOwned());
-        verify(store, never()).get(any(String.class));
+    void testList_shouldServeBuiltInsFromStoreFirst_whenMigrated() {
+        when(store.list()).thenReturn(List.of(persona("custom", PersonaStatus.PUBLISHED, 1, 99, "owner"),
+                builtIn("netra", PersonaStatus.PUBLISHED)));
+
+        final var personas = service.list("user-1");
+
+        assertEquals(List.of("netra", "custom"), personas.stream().map(response -> response.id()).toList());
+        assertTrue(personas.get(0).systemOwned());
+        assertEquals(List.of(SANJAY, TUSHAR), personas.get(0).contributorIds());
+    }
+
+    @Test
+    void testManage_shouldLetContributorUnpublishButNeverDeleteBuiltIn() {
+        when(store.getWithVersion("netra")).thenReturn(
+                Optional.of(Versioned.of(builtIn("netra", PersonaStatus.PUBLISHED), 1L)));
+        when(store.getWithVersion("hayai")).thenReturn(
+                Optional.of(Versioned.of(builtIn("hayai", PersonaStatus.DRAFT), 1L)));
+
+        final var response = service.unpublish(TUSHAR, "netra", 1);
+
+        assertEquals(PersonaStatus.DRAFT, response.status());
+        assertTrue(response.systemOwned());
+        assertCode(ArnoldErrorCode.OPERATION_NOT_ALLOWED, () -> service.delete(SANJAY, "hayai", 1));
+        verify(store, never()).delete("hayai");
+    }
+
+    @Test
+    void testRecord_shouldDefaultSystemOwnedToFalse_whenStoredBeforeMigration() throws Exception {
+        final var legacy = "{\"id\":\"p1\",\"name\":\"N\",\"summary\":\"S\",\"instructions\":\"\","
+                + "\"tags\":[],\"ownerId\":\"o\",\"contributorIds\":[\"o\"],\"status\":\"DRAFT\","
+                + "\"version\":1,\"createdAt\":1,\"updatedAt\":1}";
+
+        final var persona = new com.fasterxml.jackson.databind.ObjectMapper().readValue(legacy, PersonaRecord.class);
+
+        assertEquals("p1", persona.id());
+        assertEquals(false, persona.systemOwned());
     }
 
     @Test
@@ -135,6 +173,9 @@ class PersonaServiceImplCoverageTest {
         when(store.getWithVersion("p1")).thenReturn(
                 Optional.of(Versioned.of(persona("p1", PersonaStatus.DRAFT, 1, 1, "owner"), 1L)));
         when(store.getWithVersion("none")).thenReturn(Optional.empty());
+        when(store.getWithVersion("netra")).thenReturn(Optional.of(Versioned.of(new PersonaRecord("netra", "Netra",
+                "Summary", "", POLICY, List.of(), SANJAY, List.of(SANJAY, TUSHAR), PersonaStatus.PUBLISHED, 1, 0, 0),
+                1L)));
 
         assertCode(ArnoldErrorCode.FORBIDDEN_ERROR, () -> service.publish("user-1", "netra", 1));
         assertCode(ArnoldErrorCode.NOT_FOUND_ERROR, () -> service.publish("user-1", "none", 1));
@@ -158,6 +199,8 @@ class PersonaServiceImplCoverageTest {
 
     @Test
     void testResolveForAnalysis_shouldSnapshotPersonas_whenIdsValid() {
+        when(store.get("netra")).thenReturn(Optional.of(builtIn("netra", PersonaStatus.PUBLISHED)));
+        when(store.get("hayai")).thenReturn(Optional.of(builtIn("hayai", PersonaStatus.PUBLISHED)));
         assertTrue(service.resolveForAnalysis("user-1", null).isEmpty());
         assertTrue(service.resolveForAnalysis("user-1", List.of()).isEmpty());
 
@@ -176,9 +219,13 @@ class PersonaServiceImplCoverageTest {
     }
 
     private ArnoldErrorCode createWith(final PersonaPolicy policy, final List<String> contributors) {
+        return createError(policy, contributors).getErrorCode();
+    }
+
+    private ArnoldError createError(final PersonaPolicy policy, final List<String> contributors) {
         final var request = CreatePersonaRequest.builder().name("N").summary("S").policy(policy)
                 .contributorIds(contributors).build();
-        return assertThrows(ArnoldError.class, () -> service.create("user-1", request)).getErrorCode();
+        return assertThrows(ArnoldError.class, () -> service.create("user-1", request));
     }
 
     @Test
@@ -193,9 +240,25 @@ class PersonaServiceImplCoverageTest {
                 new PersonaPolicy(1, "g", List.of(new PersonaRule("r", " ")), List.of(), List.of()),
                 new PersonaPolicy(1, "g", List.of(), List.of(), List.of(" ")));
 
-        invalid.forEach(policy -> assertEquals(ArnoldErrorCode.WRONG_INPUT_ERROR, createWith(policy, null)));
-        assertEquals(ArnoldErrorCode.WRONG_INPUT_ERROR, createWith(null, null));
-        assertEquals(ArnoldErrorCode.WRONG_INPUT_ERROR, createWith(POLICY, List.of(" ")));
+        invalid.forEach(policy -> assertEquals(ArnoldErrorCode.INVALID_PERSONA, createWith(policy, null)));
+        assertEquals(ArnoldErrorCode.INVALID_PERSONA, createWith(null, null));
+        assertEquals(ArnoldErrorCode.INVALID_PERSONA, createWith(POLICY, List.of(" ")));
+    }
+
+    @Test
+    void testCreate_shouldExplainRejection_whenRuleInvalid() {
+        assertEquals("Error [3003]: Invalid persona: Rule 1 ID 'bad id' must start with a letter or digit and "
+                        + "contain only letters, digits, '.', '_' or '-' (no spaces)",
+                createError(new PersonaPolicy(1, "g", List.of(new PersonaRule("bad id", "x")), List.of(),
+                        List.of()), null).getParsedMessage());
+        assertEquals("Error [3003]: Invalid persona: Rule 2 ID 'r' is already used by another rule or prerequisite",
+                createError(new PersonaPolicy(1, "g", List.of(new PersonaRule("r", "x"), new PersonaRule("r", "y")),
+                        List.of(), List.of()), null).getParsedMessage());
+        assertEquals("Error [3003]: Invalid persona: Rule 1 requirement must be at most 500 characters (got 501)",
+                createError(new PersonaPolicy(1, "g", List.of(new PersonaRule("r", "x".repeat(501))), List.of(),
+                        List.of()), null).getParsedMessage());
+        assertTrue(createError(new PersonaPolicy(1, "g", List.of(new PersonaRule("${reason}", "x")), List.of(),
+                List.of()), null).getParsedMessage().contains("'${reason}'"));
     }
 
     @Test
@@ -203,7 +266,7 @@ class PersonaServiceImplCoverageTest {
         final var rules = IntStream.range(0, 20).mapToObj(index -> new PersonaRule("r" + index, "x".repeat(450)))
                 .toList();
 
-        assertEquals(ArnoldErrorCode.WRONG_INPUT_ERROR,
-                createWith(new PersonaPolicy(1, "g".repeat(2_000), rules, List.of(), List.of()), null));
+        assertTrue(createError(new PersonaPolicy(1, "g".repeat(2_000), rules, List.of(), List.of()), null)
+                .getParsedMessage().contains("policy is too large"));
     }
 }

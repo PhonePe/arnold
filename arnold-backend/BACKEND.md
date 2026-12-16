@@ -112,6 +112,11 @@ every `repositorySync.intervalSeconds` (default 300).
 Endpoints: `GET /repository-syncs/v1/status`, `GET|POST /admin/v1/repository-sync` (superadmin). Env:
 `ARNOLD_REPOSITORY_SYNC_ENABLED`, `ARNOLD_REPOSITORY_SYNC_INTERVAL_SECONDS`, `ARNOLD_GITLAB_SYNC_GROUPS`.
 
+### Built-in personas
+
+The persona catalog and analysis selection read only from Aerospike. Contributors can edit, publish and unpublish
+system personas, but cannot delete them.
+
 ### Plugins
 
 Organisation-specific code (identity, configuration, catalogs, exporters) is a plugin jar, never a fork. Loading is in

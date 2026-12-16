@@ -26,6 +26,6 @@ public class ErrorUtils {
 
     public String message(final ArnoldErrorCode errorCode, final Map<String, Object> context) {
         return String.format("Error [%d]: %s", errorCode.getCode(),
-                new StringSubstitutor(context).replace(errorCode.getMessage()));
+                new StringSubstitutor(context).setDisableSubstitutionInValues(true).replace(errorCode.getMessage()));
     }
 }

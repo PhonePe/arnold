@@ -34,11 +34,20 @@ public record PersonaRecord(
         PersonaStatus status,
         long version,
         long createdAt,
-        long updatedAt
+        long updatedAt,
+        boolean systemOwned
 ) implements Id {
     public PersonaRecord {
         tags = tags == null ? List.of() : List.copyOf(tags);
         contributorIds = contributorIds == null || contributorIds.isEmpty()
                 ? List.of(ownerId) : List.copyOf(contributorIds);
+    }
+
+    public PersonaRecord(final String id, final String name, final String summary, final String instructions,
+                         final PersonaPolicy policy, final List<String> tags, final String ownerId,
+                         final List<String> contributorIds, final PersonaStatus status, final long version,
+                         final long createdAt, final long updatedAt) {
+        this(id, name, summary, instructions, policy, tags, ownerId, contributorIds, status, version, createdAt,
+                updatedAt, false);
     }
 }

@@ -43,6 +43,7 @@ public enum ArnoldErrorCode {
     WRONG_INPUT_ERROR(3000, "Invalid Input", Response.Status.BAD_REQUEST),
     CONFLICT_ERROR(3001, "Concurrent update conflict", Response.Status.CONFLICT),
     INVALID_USER_FOR_CREATION(3002, "Concurrent update conflict", Response.Status.BAD_REQUEST),
+    INVALID_PERSONA(3003, "Invalid persona: ${reason}", Response.Status.BAD_REQUEST),
     ANALYSIS_IN_PROGRESS(3004, "An analysis is already running. Wait for it to finish before starting another.",
             Response.Status.CONFLICT),
     ANALYSIS_NOT_ALLOWED(3005, Messages.REASON, Response.Status.CONFLICT),

@@ -32,6 +32,8 @@ import { PersonaMetricsDetail, PersonaMetricsStrip, PERSONA_METRICS_DAYS, person
 import { createPersona, deletePersona, fetchPersonaMetricsSummary, fetchPersonas, fetchUsers, publishPersona, unpublishPersona, updatePersona } from '@/lib/api';
 
 const tabs = [{ key: 'discover', label: 'Discover' }, { key: 'mine', label: 'Managed by me' }];
+const POLICY_ID_PATTERN = '[A-Za-z0-9][A-Za-z0-9._\\-]*';
+const POLICY_ID_HINT = 'Unique; letters, digits, . _ - only (no spaces).';
 const emptyPolicy = () => ({ version: 1, guidance: '', rules: [], prerequisites: [], ignore: [] });
 const emptyForm = (userId = null) => ({
   name: '', summary: '', policy: emptyPolicy(), tags: '', contributorIds: userId ? [userId] : [],
@@ -62,8 +64,8 @@ function PersonaCard({ persona, metrics, managed, onEdit, onPublish }) {
       </details>
       <PersonaMetricsDetail personaId={persona.id} />
       <div className="mt-auto flex items-center justify-end gap-2 pt-5">
-        {managed && !persona.systemOwned ? <Button variant="ghost" size="sm" onClick={() => onEdit(persona)}><Edit3 className="h-3.5 w-3.5" />Edit</Button> : null}
-        {managed && !persona.systemOwned ? <Button variant="secondary" size="sm" onClick={() => onPublish(persona)}>{persona.status === 'PUBLISHED' ? 'Unpublish' : 'Publish'}</Button> : null}
+        {managed ? <Button variant="ghost" size="sm" onClick={() => onEdit(persona)}><Edit3 className="h-3.5 w-3.5" />Edit</Button> : null}
+        {managed ? <Button variant="secondary" size="sm" onClick={() => onPublish(persona)}>{persona.status === 'PUBLISHED' ? 'Unpublish' : 'Publish'}</Button> : null}
       </div>
     </article>
   );
@@ -300,7 +302,7 @@ export default function PersonasPage() {
               <div className="flex items-center justify-between border-b border-border bg-surface-2 px-4 py-3"><div><h3 className="font-display font-bold text-fg">Rules</h3><p className="text-xs text-muted">Concrete requirements the reviewer should enforce.</p></div><Button type="button" variant="secondary" size="xs" disabled={form.policy.rules.length >= 20} onClick={() => addPolicyEntry('rules', { id: '', requirement: '' })}><Plus className="h-3.5 w-3.5" />Add rule</Button></div>
               {form.policy.rules.length === 0 ? <p className="p-4 text-sm text-faint">No rules added.</p> : form.policy.rules.map((rule, index) => (
                 <div key={`rule-${index}`} className="grid gap-3 border-b border-border p-4 last:border-b-0 lg:grid-cols-[minmax(180px,0.7fr)_minmax(0,1.6fr)_auto]">
-                  <div><Label htmlFor={`rule-id-${index}`}>Rule ID</Label><Input id={`rule-id-${index}`} className="mt-2 font-mono" maxLength={128} value={rule.id} onChange={(event) => updatePolicyEntry('rules', index, 'id', event.target.value)} placeholder="payments.money-minor-units" required /></div>
+                  <div><Label htmlFor={`rule-id-${index}`}>Rule ID</Label><Input id={`rule-id-${index}`} className="mt-2 font-mono" maxLength={128} pattern={POLICY_ID_PATTERN} title={POLICY_ID_HINT} value={rule.id} onChange={(event) => updatePolicyEntry('rules', index, 'id', event.target.value)} placeholder="payments.money-minor-units" required /><p className="mt-1 text-xs text-faint">{POLICY_ID_HINT}</p></div>
                   <div><Label htmlFor={`rule-requirement-${index}`}>Requirement</Label><Input id={`rule-requirement-${index}`} className="mt-2" maxLength={500} value={rule.requirement} onChange={(event) => updatePolicyEntry('rules', index, 'requirement', event.target.value)} placeholder="Store monetary amounts as integer minor units." required /></div>
                   <Button type="button" variant="ghost" size="xs" className="self-end" aria-label={`Remove rule ${index + 1}`} onClick={() => removePolicyEntry('rules', index)}><X className="h-4 w-4" /></Button>
                 </div>
@@ -311,7 +313,7 @@ export default function PersonasPage() {
               <div className="flex items-center justify-between border-b border-border bg-surface-2 px-4 py-3"><div><h3 className="font-display font-bold text-fg">Prerequisites</h3><p className="text-xs text-muted">External work required when a condition applies.</p></div><Button type="button" variant="secondary" size="xs" disabled={form.policy.prerequisites.length >= 20} onClick={() => addPolicyEntry('prerequisites', { id: '', appliesWhen: '', requirement: '' })}><Plus className="h-3.5 w-3.5" />Add prerequisite</Button></div>
               {form.policy.prerequisites.length === 0 ? <p className="p-4 text-sm text-faint">No prerequisites added.</p> : form.policy.prerequisites.map((prerequisite, index) => (
                 <div key={`prerequisite-${index}`} className="grid gap-3 border-b border-border p-4 last:border-b-0 lg:grid-cols-[minmax(160px,0.6fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
-                  <div><Label htmlFor={`prerequisite-id-${index}`}>Prerequisite ID</Label><Input id={`prerequisite-id-${index}`} className="mt-2 font-mono" maxLength={128} value={prerequisite.id} onChange={(event) => updatePolicyEntry('prerequisites', index, 'id', event.target.value)} placeholder="api.registration" required /></div>
+                  <div><Label htmlFor={`prerequisite-id-${index}`}>Prerequisite ID</Label><Input id={`prerequisite-id-${index}`} className="mt-2 font-mono" maxLength={128} pattern={POLICY_ID_PATTERN} title={POLICY_ID_HINT} value={prerequisite.id} onChange={(event) => updatePolicyEntry('prerequisites', index, 'id', event.target.value)} placeholder="api.registration" required /><p className="mt-1 text-xs text-faint">{POLICY_ID_HINT}</p></div>
                   <div><Label htmlFor={`prerequisite-condition-${index}`}>Applies when</Label><Input id={`prerequisite-condition-${index}`} className="mt-2" maxLength={500} value={prerequisite.appliesWhen} onChange={(event) => updatePolicyEntry('prerequisites', index, 'appliesWhen', event.target.value)} placeholder="An API endpoint changes." required /></div>
                   <div><Label htmlFor={`prerequisite-requirement-${index}`}>Requirement</Label><Input id={`prerequisite-requirement-${index}`} className="mt-2" maxLength={500} value={prerequisite.requirement} onChange={(event) => updatePolicyEntry('prerequisites', index, 'requirement', event.target.value)} placeholder="Update the API registration." required /></div>
                   <Button type="button" variant="ghost" size="xs" className="self-end" aria-label={`Remove prerequisite ${index + 1}`} onClick={() => removePolicyEntry('prerequisites', index)}><X className="h-4 w-4" /></Button>
@@ -326,7 +328,7 @@ export default function PersonasPage() {
               ))}
             </section>
           </div>
-          <div className="flex flex-wrap justify-between gap-3 border-t border-border px-5 py-3">{editing?.status === 'DRAFT' ? <Button type="button" variant="ghost" onClick={remove} disabled={mutation !== null}><Trash2 className="h-4 w-4" />Delete draft</Button> : <span />}<Button disabled={mutation !== null || !form.name.trim() || !form.summary.trim() || !form.contributorIds.length || !policyHasContent}>{mutation === 'save' ? 'Saving…' : editing ? 'Save changes' : 'Save draft'}</Button></div>
+          <div className="flex flex-wrap justify-between gap-3 border-t border-border px-5 py-3">{editing?.status === 'DRAFT' && !editing.systemOwned ? <Button type="button" variant="ghost" onClick={remove} disabled={mutation !== null}><Trash2 className="h-4 w-4" />Delete draft</Button> : <span />}<Button disabled={mutation !== null || !form.name.trim() || !form.summary.trim() || !form.contributorIds.length || !policyHasContent}>{mutation === 'save' ? 'Saving…' : editing ? 'Save changes' : 'Save draft'}</Button></div>
         </form>
       ) : null}
 
