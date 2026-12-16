@@ -32,15 +32,19 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Singleton
 public class GitHubOnboardingService {
+    private static final int MAX_ATTEMPTS = 3;
     private final GitHubIntegration integration;
     private final RepositoryChangeRequestImporter importer;
     private final long historyWindowMs;
     private final ExecutorService executor;
+    long retryDelayMs = TimeUnit.MINUTES.toMillis(1);
 
     @Inject
     public GitHubOnboardingService(final GitHubIntegration integration, final RepositoryChangeRequestImporter importer,
@@ -54,12 +58,26 @@ public class GitHubOnboardingService {
     }
 
     void schedule(final String userId) {
+        schedule(userId, 1);
+    }
+
+    private void schedule(final String userId, final int attempt) {
         executor.execute(() -> {
             try {
                 integration.withUserToken(userId, credential -> {
                     importChanges(credential, Instant.now().minusMillis(historyWindowMs));
                     return null;
                 });
+            } catch (ArnoldError failure) {
+                if (!RepositorySyncProvider.rateLimited(failure) || attempt >= MAX_ATTEMPTS) {
+                    log.warn("GitHub onboarding import did not complete for {}", userId, failure);
+                    return;
+                }
+                // Re-running is safe: upserts skip changes that are already current.
+                final long delay = retryDelayMs << (attempt - 1);
+                log.info("GitHub onboarding import for {} rate limited; retrying in {} ms", userId, delay);
+                CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS, executor)
+                        .execute(() -> schedule(userId, attempt + 1));
             } catch (RuntimeException failure) {
                 log.warn("GitHub onboarding import did not complete for {}", userId, failure);
             }
