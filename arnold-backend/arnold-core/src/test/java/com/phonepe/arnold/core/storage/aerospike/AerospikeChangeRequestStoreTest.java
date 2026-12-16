@@ -20,7 +20,9 @@ import com.aerospike.client.IAerospikeClient;
 import com.aerospike.client.Key;
 import com.aerospike.client.Operation;
 import com.aerospike.client.Record;
+import com.aerospike.client.ScanCallback;
 import com.aerospike.client.policy.GenerationPolicy;
+import com.aerospike.client.policy.ScanPolicy;
 import com.aerospike.client.policy.WritePolicy;
 import com.aerospike.client.query.RecordSet;
 import com.aerospike.client.query.Statement;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -64,5 +67,32 @@ class AerospikeChangeRequestStoreTest {
         store.processCatalogPending(100, mr -> assertEquals("connected", mr.catalogUserId()));
         verify(client).operate(argThat(p -> p.generationPolicy == GenerationPolicy.EXPECT_GEN_EQUAL
                 && p.generation == 9), eq(key), any(Operation.class));
+    }
+
+    @Test
+    void testCatalogReaders_shouldSkipAndAcknowledgeRecord_whenDataIsUnreadable() {
+        final var client = mock(IAerospikeClient.class);
+        when(client.getWritePolicyDefault()).thenReturn(new WritePolicy());
+        when(client.getScanPolicyDefault()).thenReturn(new ScanPolicy());
+        when(client.createIndex(any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(mock(IndexTask.class));
+        final var store = new AerospikeChangeRequestStore(client, new NamespaceSet("test", "changes"),
+                new ObjectMapper());
+        final var key = new Key("test", "changes", "corrupt");
+        final var corrupt = new Record(Map.of("data", "{not json"), 4, 0);
+        doAnswer(call -> {
+            ((ScanCallback) call.getArgument(4)).scanCallback(key, corrupt);
+            return null;
+        }).when(client).scanPartitions(any(), any(), anyString(), anyString(), any(), anyString());
+        final var rows = mock(RecordSet.class);
+        when(client.query(isNull(), any(Statement.class))).thenReturn(rows);
+        when(rows.getKey()).thenReturn(key);
+        when(rows.getRecord()).thenReturn(corrupt);
+        when(rows.next()).thenReturn(true, false);
+        final Consumer<ChangeRequestRecord> unexpected = mr -> fail("unreadable record was observed");
+
+        assertDoesNotThrow(() -> store.scanPartitions(0, 32, unexpected));
+        assertDoesNotThrow(() -> store.processCatalogPending(100, unexpected));
+        verify(client).operate(argThat(p -> p.generation == 4), eq(key), any(Operation.class));
     }
 }
