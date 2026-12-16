@@ -62,7 +62,9 @@ project share one catalog record. The MR write records pending catalog work in t
 onboarding does not wait for a catalog write or a forge lookup. A background worker retries unacknowledged
 observations after a failure or restart. It looks up the current GitLab namespace and ancestors, or
 the GitHub owning organization and visible repository teams. A personal project has no owning group. If access
-is missing, the project remains in the catalog with incomplete metadata. Catalog records do not grant access.
+is missing, the project remains in the catalog with incomplete metadata. After a rename or transfer, a newer
+MR observation supplies a lookup path; the last confirmed path and ownership remain until the forge verifies
+the same numeric repository ID. Catalog records do not grant access.
 
 After **all backend replicas** have been upgraded, set `ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED=true` to include
 projects referenced by previously stored changes, including closed and merged ones. The backfill scans Arnold's
