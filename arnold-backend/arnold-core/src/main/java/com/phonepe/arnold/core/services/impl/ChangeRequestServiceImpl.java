@@ -423,7 +423,9 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
                 return false;
             }
             try {
-                mergeRequestStore.checkAndUpdate(carryReviewerStates(mergeRequest, previous), current.get().version());
+                final var next = carryReviewerStates(mergeRequest, previous);
+                mergeRequestStore.checkAndUpdate(next.catalogUserId() == null && previous.catalogUserId() != null
+                        ? next.withCatalogUserId(previous.catalogUserId()) : next, current.get().version());
                 return true;
             } catch (ConcurrentUpdateException conflict) {
                 // Retry against the latest Aerospike generation.

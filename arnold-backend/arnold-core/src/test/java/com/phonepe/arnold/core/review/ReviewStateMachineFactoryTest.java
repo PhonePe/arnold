@@ -17,7 +17,6 @@
 package com.phonepe.arnold.core.review;
 
 import com.phonepe.arnold.core.services.impl.ProjectionQueue;
-import com.phonepe.arnold.core.services.impl.ForgeCatalogService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.phonepe.arnold.core.model.analysis.PersonaReviewResult;
 import com.phonepe.arnold.core.model.review.AnalysisOutcome;
@@ -253,7 +252,7 @@ class ReviewStateMachineFactoryTest {
             final var changes = mock(ChangeRequestService.class);
             when(changes.synchronize(any(ChangeRequestRecord.class))).thenReturn(true);
             final var sync = new VersionControlSyncServiceImpl(changes, mock(AerospikeCommentStore.class),
-                    new ProjectionQueue(mock(AerospikeProjectionEventStore.class)), machine, mock(ForgeCatalogService.class));
+                    new ProjectionQueue(mock(AerospikeProjectionEventStore.class)), machine);
             completeAnalysis(startAnalysis("netra"), 1);
             machine.fire(MR, TransitionEvent.of(ReviewEvent.MARK_REVIEW_READY));
             final var previousData = data();

@@ -100,7 +100,11 @@ public class ManagedForgeCatalogWorker implements Managed {
 
     void enrich() {
         if (election.acquireOrRenew(ENRICH, node, TimeUnit.MINUTES.toMillis(10)).leader()) {
-            catalog.enrichPending();
+            try {
+                changes.processCatalogPending(100, this::observe);
+            } finally {
+                catalog.enrichPending();
+            }
         }
     }
 
@@ -139,6 +143,10 @@ public class ManagedForgeCatalogWorker implements Managed {
     }
 
     private void observe(final ChangeRequestRecord change) {
+        if (change.catalogUserId() != null) {
+            catalog.observe(change, change.catalogUserId());
+            return;
+        }
         if (useAssociatedUser && change.provider() == VersionControlProviderType.GITLAB) {
             final var user = associations.findByMergeRequest(change.id()).stream().map(UserChangeRequest::userId)
                     .filter(id -> id != null && !id.isBlank()).findFirst();

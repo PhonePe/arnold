@@ -41,7 +41,6 @@ public class VersionControlSyncServiceImpl implements VersionControlSyncService 
     private final ChangeRequestService changeRequestService;
     private final AerospikeCommentStore commentStore;
     private final ProjectionQueue projections;
-    private final ForgeCatalogService catalog;
     private final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine;
 
     @Inject
@@ -49,20 +48,18 @@ public class VersionControlSyncServiceImpl implements VersionControlSyncService 
             final ChangeRequestService changeRequestService,
             final AerospikeCommentStore commentStore,
             final ProjectionQueue projections,
-            final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine,
-            final ForgeCatalogService catalog) {
+            final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine) {
         this.changeRequestService = changeRequestService;
         this.commentStore = commentStore;
         this.projections = projections;
         this.stateMachine = stateMachine;
-        this.catalog = catalog;
     }
 
     @Override
     public boolean synchronize(final ChangeRequestSync sync) {
         final var changeRequest = sync.changeRequest();
-        catalog.observe(changeRequest, sync.observedUserId());
-        if (!changeRequestService.synchronize(changeRequest)) {
+        if (!changeRequestService.synchronize(sync.observedUserId() == null ? changeRequest
+                : changeRequest.withCatalogUserId(sync.observedUserId()))) {
             return false;
         }
         stateMachine.initialize(changeRequest.id(), StateInfo.of(ReviewState.CREATED, ReviewStateData.initial()));
