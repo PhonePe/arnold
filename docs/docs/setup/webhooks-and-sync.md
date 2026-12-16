@@ -34,7 +34,7 @@ controls**.
 Connecting or reconnecting GitHub starts a one-time import using the user's GitHub App token. Arnold searches
 for authored, assigned, review-requested and previously reviewed PRs. Each search reads up to 100 open PRs and
 100 recently updated closed or merged PRs, newest first. Only target repositories covered by the App installation
-are imported. Signing into Arnold alone does not start the import.
+are imported. A rate-limited import retries up to twice with backoff. Signing into Arnold alone does not start the import.
 
 GitLab's recurring per-user sync uses the user's own forge connection. Both imports use `historyWindowMs`:
 
