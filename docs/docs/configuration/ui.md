@@ -50,7 +50,8 @@ that token.
 
 `ARNOLD_UI_CONFIG_PROVIDER` names a module exporting an async function that returns YAML text (or `null` to use
 `production.yaml`), for example to read configuration from a configuration service. It runs once at container startup and
-the result is validated like `production.yaml`.
+the result is validated like `production.yaml`. Provider output is used in memory; the mounted fallback file is never
+rewritten and can be read-only.
 
 ## Endpoints served by the UI server
 

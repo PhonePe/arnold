@@ -15,20 +15,12 @@
  */
 
 const next = require('next');
-const config = require('config');
 const express = require('express');
 const proxy = require('express-http-proxy');
 const path = require('path');
 const { createAuth } = require('./auth');
 
-const dev = process.env.NODE_ENV === 'development' || config.get('application.devMode');
-const authConfig = config.get('auth');
-const serverHost = config.get('server.host');
-const serverPort = config.get('server.port');
-const app = next({ dev, hostname: serverHost, port: serverPort });
-const handle = app.getRequestHandler();
-
-const resolveApiTarget = () => {
+const resolveApiTarget = (config) => {
   // In deployment, check for API URL in environment variables
   const apiUrl = process.env.ARNOLD_API_URL;
 
@@ -47,9 +39,9 @@ const resolveApiTarget = () => {
   }
 
   // Fall back to config file
-  let apiHost = config.get('api.host');
-  const apiDomain = config.get('api.domain');
-  const apiPort = config.get('api.port');
+  let { host: apiHost } = config.api;
+  const { domain: apiDomain, port: apiPort } = config.api;
+  if ([apiHost, apiDomain, apiPort].includes(undefined)) throw new Error('Expected api.host, api.domain and api.port');
 
   console.log(`[API Target] Config values - host: ${apiHost}, domain: ${apiDomain}, port: ${apiPort}`);
 
@@ -120,12 +112,21 @@ const requireApiSession = (auth) => (req, res, next) => {
   return res.status(401).json({ success: false, errorCode: 'SESSION_EXPIRED', errorMessage: 'Sign in required' });
 };
 
-app
-  .prepare()
-  .then(() => {
+const configuration = process.argv.includes('--container')
+  ? require('./scripts/load-config.cjs')()
+  : Promise.resolve(require('config'));
+
+configuration
+  .then(async (config) => {
+    const dev = process.env.NODE_ENV === 'development' || config.application.devMode;
+    const { host: serverHost, port: serverPort } = config.server;
+    if (serverHost === undefined || serverPort === undefined) throw new Error('Expected server.host and server.port');
+    const app = next({ dev, hostname: serverHost, port: serverPort });
+    const handle = app.getRequestHandler();
+    await app.prepare();
     const server = express();
-    const auth = createAuth(authConfig);
-    const apiTarget = resolveApiTarget();
+    const auth = createAuth(config.auth);
+    const apiTarget = resolveApiTarget(config);
     if (auth.mode === 'dev') {
       console.warn('[auth] Development mode: no sign-in; the backend must have auth.dev.enabled=true');
     }

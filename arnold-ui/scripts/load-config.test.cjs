@@ -28,13 +28,17 @@ test('container validates the mounted configuration and fails closed on invalid 
   await fs.writeFile(filename, 'application:\n  devMode: false\nserver:\n  port: 3000\nauth:\n  mode: oauth\n');
 
   const run = (extra = {}) => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(__dirname, 'load-config.cjs')], {
+    const child = spawn(process.execPath, ['-e',
+      'require("./load-config.cjs")().then(config => console.log(config.auth.mode))'], {
+      cwd: __dirname,
       env: { ...process.env, NODE_ENV: 'production', NODE_CONFIG_ENV: 'production', NODE_CONFIG_DIR: directory, ARNOLD_UI_CONFIG_PROVIDER: '', ARNOLD_AUTH_MODE: '', ARNOLD_ALLOW_DEV_AUTH: '', ...extra },
     });
     let stderr = '';
+    let stdout = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     child.on('error', reject);
-    child.on('close', (code) => resolve({ code, stderr }));
+    child.on('close', (code) => resolve({ code, stderr, mode: stdout.trim() }));
   });
 
   const mounted = await run();
@@ -52,11 +56,17 @@ test('container validates the mounted configuration and fails closed on invalid 
   const provider = path.join(directory, 'provider.cjs');
   await fs.writeFile(provider, 'module.exports = async () => process.env.TEST_YAML ?? null;');
   const settings = { ARNOLD_UI_CONFIG_PROVIDER: provider };
-  const valid = 'application: {devMode: false}\nauth: {mode: oauth}';
-  assert.equal((await run({ ...settings, TEST_YAML: valid })).code, 0);
-  assert.equal(await fs.readFile(filename, 'utf8'), valid);
-  assert.equal((await fs.stat(filename)).mode & 0o777, 0o600);
-  assert.equal((await run(settings)).code, 0);
+  const fallback = 'application: {devMode: false}\nauth: {mode: oauth}';
+  await fs.writeFile(filename, fallback, { mode: 0o444 });
+  await fs.chmod(directory, 0o555);
+  try {
+    const provided = await run({ ...settings, TEST_YAML: 'application: {devMode: false}\nauth: {mode: adapter}' });
+    assert.equal(provided.mode, 'adapter', provided.stderr);
+    const fromFile = await run(settings);
+    assert.equal(fromFile.mode, 'oauth', fromFile.stderr);
+  } finally {
+    await fs.chmod(directory, 0o700);
+  }
   assert.notEqual((await run({ ...settings, TEST_YAML: 'application: {devMode: true}' })).code, 0);
-  assert.equal(await fs.readFile(filename, 'utf8'), valid);
+  assert.equal(await fs.readFile(filename, 'utf8'), fallback);
 });
