@@ -103,7 +103,7 @@ public class ForgeCatalogService {
             ForgeProject next;
             boolean limited = false;
             try {
-                final var details = resolver.get().resolve(project.provider(), project.externalId(), project.path(),
+                final var details = resolver.get().resolve(project.provider(), project.externalId(), project.lookupPath(),
                         project.observedUserId());
                 details.groups().forEach(groups::create);
                 next = project.resolved(details, now);
