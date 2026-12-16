@@ -58,7 +58,9 @@ sync state for each forge.
 ## Project and group discovery
 
 An imported MR or PR identifies its target project by forge and numeric repository ID. Changes against the same
-project share one catalog record. A background worker looks up the current GitLab namespace and ancestors, or
+project share one catalog record. The MR write records pending catalog work in the same Aerospike record; MR
+onboarding does not wait for a catalog write or a forge lookup. A background worker retries unacknowledged
+observations after a failure or restart. It looks up the current GitLab namespace and ancestors, or
 the GitHub owning organization and visible repository teams. A personal project has no owning group. If access
 is missing, the project remains in the catalog with incomplete metadata. Catalog records do not grant access.
 
