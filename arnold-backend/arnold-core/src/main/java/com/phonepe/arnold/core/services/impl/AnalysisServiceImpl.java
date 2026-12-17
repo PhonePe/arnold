@@ -139,12 +139,13 @@ public class AnalysisServiceImpl implements AnalysisService {
         final var state = stateMachine.currentState(changeRequestId);
         final var data = state.map(StateInfo::data);
         final var runId = data.map(ReviewStateData::analysisRunId);
-        final var outcome = runId.map(id -> runStore.get(id)
-                .filter(run -> changeRequestId.equals(run.mergeRequestId()))
-                .map(AnalysisServiceImpl::outcome)
-                .or(() -> data.map(ReviewStateData::analysisOutcome).map(Enum::name))
-                .map(Outcome::valueOf).orElse(Outcome.RUNNING)).orElse(Outcome.NONE);
-        return new AnalysisStatusResponse(runId.isPresent(),
+        // A rejected dispatch records a failed attempt without advancing the review state.
+        final var latest = runStore.list().stream().filter(run -> changeRequestId.equals(run.mergeRequestId()))
+                .max(Comparator.comparingLong(AnalysisRun::createdAt).thenComparingLong(AnalysisRun::updatedAt));
+        final var outcome = latest.map(run -> Outcome.valueOf(Objects.requireNonNullElse(outcome(run), "RUNNING")))
+                .orElseGet(() -> runId.map(id -> data.map(ReviewStateData::analysisOutcome)
+                        .map(value -> Outcome.valueOf(value.name())).orElse(Outcome.RUNNING)).orElse(Outcome.NONE));
+        return new AnalysisStatusResponse(latest.isPresent() || runId.isPresent(),
                 state.map(StateInfo::state).map(Enum::name).orElse("UNKNOWN"), record.get().headSha(), outcome);
     }
 

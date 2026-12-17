@@ -75,7 +75,6 @@ class AnalysisServiceImplTest {
         when(record.headSha()).thenReturn("synced-head");
         assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", "synced-head", Outcome.NONE),
                 service.status(CHANGE_ID));
-        verifyNoInteractions(store);
     }
 
     @Test
@@ -92,18 +91,21 @@ class AnalysisServiceImplTest {
         final var success = new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED, null);
         final var failure = new PersonaReviewResult("run", "other", PersonaReviewResult.Outcome.FAILED, null);
         when(stateMachine.currentState(CHANGE_ID)).thenReturn(Optional.of(StateInfo.of(ReviewState.ANALYSED, data)));
-        when(store.get("run")).thenReturn(Optional.of(new AnalysisRun("run", CHANGE_ID, List.of("improve", "other"),
+        when(store.list()).thenReturn(List.of(new AnalysisRun("run", CHANGE_ID, List.of("improve", "other"),
                 "owner", "completed", Map.of("improve", success, "other", failure), 1L, 2L)));
         assertEquals(new AnalysisStatusResponse(true, "ANALYSED", "synced-head", Outcome.PARTIAL),
                 service.status(CHANGE_ID));
 
-        when(store.get("run")).thenReturn(Optional.of(new AnalysisRun("run", CHANGE_ID, List.of("improve"),
+        when(store.list()).thenReturn(List.of(new AnalysisRun("run", CHANGE_ID, List.of("improve"),
                 "owner", "completed", Map.of("improve", success), 1L, 2L)));
         assertEquals(Outcome.SUCCEEDED, service.status(CHANGE_ID).outcome());
 
-        when(store.get("run")).thenReturn(Optional.of(new AnalysisRun("run", CHANGE_ID, List.of("improve"),
-                "owner", "failed", Map.of(), 1L, 2L)));
+        when(store.list()).thenReturn(List.of(
+                new AnalysisRun("retry", CHANGE_ID, List.of("improve"), "owner", "failed", Map.of(), 3L, 4L),
+                new AnalysisRun("run", CHANGE_ID, List.of("improve"), "owner", "completed", Map.of("improve", success), 1L, 2L)));
         assertEquals(Outcome.FAILED, service.status(CHANGE_ID).outcome());
+        when(stateMachine.currentState(CHANGE_ID)).thenReturn(Optional.empty());
+        assertEquals(new AnalysisStatusResponse(true, "UNKNOWN", "synced-head", Outcome.FAILED), service.status(CHANGE_ID));
     }
 
     @Test
