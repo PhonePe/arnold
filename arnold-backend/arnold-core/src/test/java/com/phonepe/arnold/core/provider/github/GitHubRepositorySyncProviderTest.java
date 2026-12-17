@@ -141,7 +141,7 @@ class GitHubRepositorySyncProviderTest {
         assertEquals("opened", captor.getAllValues().get(0).changeRequest().state());
         assertEquals(ChangeRequestSync.Action.UPSERT, captor.getAllValues().get(0).action());
         verify(userMergeRequests, times(2)).upsert(eq("carol-arnold"), any(ChangeRequestRecord.class),
-                eq(Set.of(MergeRequestRole.REVIEWER)), anyLong());
+                eq(Set.of(MergeRequestRole.REVIEWER)), anyLong(), eq(false));
         server.verify(0, getRequestedFor(urlEqualTo("/repos/acme/old/pulls?state=open&per_page=100")));
     }
 

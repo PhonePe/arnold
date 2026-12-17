@@ -172,7 +172,7 @@ class GitHubClientTest {
         assertEquals("github:42:7", change.getValue().changeRequest().id());
         assertEquals(ChangeRequestSync.Action.MERGED, change.getValue().action());
         verify(associations).upsert(eq("u"), any(), eq(Set.of(MergeRequestRole.REVIEWER, MergeRequestRole.ASSIGNEE)),
-                anyLong());
+                anyLong(), eq(true));
         verify(integration).installedOn("outside/api");
         server.verify(1, getRequestedFor(urlEqualTo("/api/v3/repos/acme/api/pulls/7")));
         server.verify(8, getRequestedFor(query).withHeader("Authorization", equalTo("Bearer user-token")));

@@ -122,14 +122,14 @@ public class RepositoryChangeRequestImporter {
 
     /** A submitted review can qualify the user even after GitHub removes them from requested_reviewers. */
     public boolean upsert(final ChangeRequestRecord current, final Set<String> affectedUsers,
-                          final String reviewedByUser) {
+                          final Long submittedReviewerId) {
         final var previous = changeRequests.record(current.id()).orElse(null);
         final var record = previous == null ? current : current.withProjectArchived(previous.projectArchived());
         if (!syncService.synchronize(new ChangeRequestSync(record, ChangeRequestSync.actionFor(previous, record),
                 null))) {
             return false;
         }
-        affectedUsers.addAll(associate(record, reviewedByUser));
+        affectedUsers.addAll(associate(record, submittedReviewerId));
         return true;
     }
 
@@ -143,26 +143,34 @@ public class RepositoryChangeRequestImporter {
         });
     }
 
-    private Set<String> associate(final ChangeRequestRecord changeRequest, final String reviewedByUser) {
+    private Set<String> associate(final ChangeRequestRecord changeRequest, final Long submittedReviewerId) {
         final var roles = new HashMap<String, Set<MergeRequestRole>>();
-        if (reviewedByUser != null) {
-            roles.put(reviewedByUser, EnumSet.of(MergeRequestRole.REVIEWER));
+        final var reviewedBy = submittedReviewerId == null ? null
+                : identities.findUserId(changeRequest.provider(), submittedReviewerId.toString()).orElse(null);
+        if (reviewedBy != null) {
+            roles.put(reviewedBy, EnumSet.of(MergeRequestRole.REVIEWER));
         }
         addRole(roles, changeRequest.provider(), changeRequest.authorId(), MergeRequestRole.AUTHOR);
         changeRequest.assigneeIds().forEach(id -> addRole(roles, changeRequest.provider(), id,
                 MergeRequestRole.ASSIGNEE));
         changeRequest.reviewerIds().forEach(id -> addRole(roles, changeRequest.provider(), id,
                 MergeRequestRole.REVIEWER));
+        for (final var association : userMergeRequests.associationsForMergeRequest(changeRequest.id())) {
+            if (roles.containsKey(association.userId())) {
+                continue;
+            }
+            if (changeRequest.provider() == VersionControlProviderType.GITHUB && !association.submittedReview()
+                    && association.roles().contains(MergeRequestRole.REVIEWER)) {
+                final var remaining = EnumSet.copyOf(association.roles());
+                remaining.remove(MergeRequestRole.REVIEWER);
+                roles.put(association.userId(), remaining);
+            } else if (association.open() != changeRequest.isOpen()) {
+                roles.put(association.userId(), association.roles());
+            }
+        }
         final var seenAt = System.currentTimeMillis();
-        roles.forEach((userId, userRoles) -> userMergeRequests.upsert(userId, changeRequest, userRoles, seenAt));
-        // Associations written by user syncs for users no longer listed keep their roles; only the open flag moves.
-        userMergeRequests.associationsForMergeRequest(changeRequest.id()).stream()
-                .filter(association -> !roles.containsKey(association.userId()))
-                .filter(association -> association.open() != changeRequest.isOpen())
-                .forEach(association -> {
-                    userMergeRequests.upsert(association.userId(), changeRequest, association.roles(), seenAt);
-                    roles.put(association.userId(), association.roles());
-                });
+        roles.forEach((userId, userRoles) -> userMergeRequests.upsert(userId, changeRequest, userRoles, seenAt,
+                userId.equals(reviewedBy)));
         return roles.keySet();
     }
 

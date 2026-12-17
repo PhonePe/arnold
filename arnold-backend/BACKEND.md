@@ -104,6 +104,8 @@ Production namespaces must not use `nsup-period 0` (TTLs would never apply). App
 every `repositorySync.intervalSeconds` (default 300).
 
 - GitHub: all installations of the App (archived repositories skipped).
+- GitHub reviewer associations from `reviewed-by` onboarding results or submitted review webhooks survive later
+  syncs. A review request alone no longer qualifies the user once GitHub removes it.
 - GitLab: projects in `repositorySync.gitlabGroups`, else projects the service token is a member of.
 - Imports go through `VersionControlSyncService` (same path as webhooks). Stored open requests missing from the list
   are re-fetched (up to `maxReconcilePerRun`, default 200) to record merges and closes.

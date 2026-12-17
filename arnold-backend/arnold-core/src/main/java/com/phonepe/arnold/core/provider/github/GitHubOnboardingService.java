@@ -94,7 +94,7 @@ public class GitHubOnboardingService {
                             // User-token searches can surface public repositories outside the installation.
                             if (installations.computeIfAbsent(record.repositoryPath(), this::installed)
                                     && importedIds.add(record.id())) {
-                                importer.upsert(record, affected, reviewed ? credential.userId() : null);
+                                importer.upsert(record, affected, reviewed ? providerUserId : null);
                             }
                         } catch (ArnoldError failure) {
                             if (!inaccessible(failure)) {
