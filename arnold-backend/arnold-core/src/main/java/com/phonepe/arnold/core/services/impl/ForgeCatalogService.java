@@ -118,7 +118,7 @@ public class ForgeCatalogService {
                 long delay = inaccessible ? DAY : Math.min(DAY, 60_000L << project.failures());
                 next = project.retry(inaccessible, now + delay);
                 log.warn("Forge catalog lookup for {} deferred ({}), next attempt after {}",
-                        project.id(), next.status(), next.retryAt());
+                        project.id(), next.status(), next.retryAt(), failure);
             }
             try {
                 projects.checkAndUpdate(next, current.get().version());
