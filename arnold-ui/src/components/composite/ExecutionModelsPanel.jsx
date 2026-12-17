@@ -92,7 +92,7 @@ export function ExecutionModelsPanel({ className = '', ...props }) {
       const saved = await saveExecutionModelPolicy(draft, settings.revision);
       setSettings({ ...settings, ...saved });
       setDraft(saved.policy);
-      setNotice('Model access updated.');
+      setNotice('Model policy updated.');
     } catch (error) {
       setSaveError(error);
     } finally {
@@ -112,9 +112,10 @@ export function ExecutionModelsPanel({ className = '', ...props }) {
     setCopilotModel('');
   }
 
-  const changed = Object.entries(draft).some(([id, { disabled, enabledModels }]) => {
+  const changed = Object.entries(draft).some(([id, { disabled, enabledModels, defaultModelId }]) => {
     const saved = settings.policy[id];
-    if (disabled !== saved.disabled || enabledModels.length !== saved.enabledModels.length) return true;
+    if (disabled !== saved.disabled || (defaultModelId ?? null) !== (saved.defaultModelId ?? null) ||
+      enabledModels.length !== saved.enabledModels.length) return true;
     const savedModels = new Set(saved.enabledModels);
     return enabledModels.some((model) => !savedModels.has(model));
   });
@@ -123,11 +124,11 @@ export function ExecutionModelsPanel({ className = '', ...props }) {
     <form onSubmit={save} className={`space-y-5 rounded-none border border-border bg-surface p-4 sm:p-5 ${className}`} {...props}>
       <header className="space-y-1">
         <Overline>Cluster policy</Overline>
-        <h2 className="font-display text-xl font-bold text-fg">Execution model access</h2>
-        <p className="text-sm text-muted">Choose which models users can run for AI analysis and Smart Diff. This policy applies to everyone.</p>
+        <h2 className="font-display text-xl font-bold text-fg">Execution model policy</h2>
+        <p className="text-sm text-muted">Choose which models users can run and which model is preselected in AI analysis and Smart Diff.</p>
       </header>
       {settings.harnesses.map(({ id, name, models, message, available }) => {
-        const { disabled, enabledModels } = draft[id];
+        const { disabled, enabledModels, defaultModelId } = draft[id];
         const approved = new Set(enabledModels);
         const groupId = `${formId}-${id}`;
         const choices = new Map(models.map((model) => [model.id, model.name]));
@@ -164,6 +165,21 @@ export function ExecutionModelsPanel({ className = '', ...props }) {
                   {models.length ? `${allowedCount} of ${models.length} catalog models allowed.`
                     : 'No catalog models are currently available.'}
                 </p>
+                <div className="space-y-1">
+                  <label htmlFor={`${groupId}-default`} className="text-xs font-semibold text-fg">Default model</label>
+                  <select id={`${groupId}-default`} value={defaultModelId ?? ''} disabled={!enabledModels.length}
+                    aria-describedby={`${groupId}-default-help`}
+                    className="focus-ring block h-9 w-full rounded-none border border-border-2 bg-surface-2 px-3 text-sm text-fg disabled:opacity-50"
+                    onChange={(event) => edit(id, { defaultModelId: event.target.value || null })}>
+                    <option value="">Use provider default</option>
+                    {[...choices].filter(([model]) => approved.has(model)).map(([model, label]) => (
+                      <option key={model} value={model}>{label && label !== model ? `${label} · ${model}` : model}</option>
+                    ))}
+                  </select>
+                  <p id={`${groupId}-default-help`} className="text-xs text-muted">
+                    Approve a model to make it selectable here. If the chosen default isn&apos;t available to a user, Arnold uses the provider&apos;s default if available, or the first available approved model.
+                  </p>
+                </div>
                 {id === 'copilot' && (
                   <div className="space-y-1">
                     <label htmlFor={`${groupId}-model`} className="text-xs font-semibold text-fg">Add Copilot model by ID</label>
@@ -184,8 +200,10 @@ export function ExecutionModelsPanel({ className = '', ...props }) {
                     <label key={model}
                       className="flex items-start gap-2.5 rounded-none border border-border bg-surface-2 p-2.5 text-sm text-fg hover:border-border-2">
                       <input type="checkbox" className="focus-ring mt-1 shrink-0 accent-accent" checked={approved.has(model)}
-                        onChange={(event) => edit(id, { enabledModels: event.target.checked
-                          ? [...enabledModels, model] : enabledModels.filter((item) => item !== model) })} />
+                        onChange={(event) => edit(id, event.target.checked
+                          ? { enabledModels: [...enabledModels, model] }
+                          : { enabledModels: enabledModels.filter((item) => item !== model),
+                            defaultModelId: model === defaultModelId ? null : defaultModelId })} />
                       <span className="min-w-0 [overflow-wrap:anywhere]">
                         <span className={`block font-semibold ${label ? '' : 'font-mono'}`}>{label || model}</span>
                         {label && label !== model && <span className="block font-mono text-xs text-muted">{model}</span>}

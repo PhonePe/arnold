@@ -16,6 +16,9 @@
 
 package com.phonepe.arnold.models.admin;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.phonepe.arnold.models.admin.ExecutionModelPolicy.ProviderUpdate;
 import com.phonepe.arnold.models.analysis.TokenUsage;
 import org.junit.jupiter.api.Test;
 
@@ -25,6 +28,44 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AdminModelsCoverageTest {
+
+    @Test
+    void executionModelUpdatePreservesOmittedExplicitNullAndSelectedDefaultsOnTheWire() throws Exception {
+        final var mapper = new ObjectMapper();
+        final var enabled = List.of("sol");
+        final var payload = "{\"disabled\":false,\"enabledModels\":[\"sol\"]%s}";
+
+        assertEquals(mapper.readTree(payload.formatted("")),
+                mapper.valueToTree(new ProviderUpdate(false, enabled)));
+        assertEquals(mapper.readTree(payload.formatted(",\"defaultModelId\":null")),
+                mapper.valueToTree(new ProviderUpdate(false, enabled, null)));
+        assertEquals(mapper.readTree(payload.formatted(",\"defaultModelId\":\"sol\"")),
+                mapper.valueToTree(new ProviderUpdate(false, enabled, "sol")));
+
+        final var omitted = mapper.readValue(payload.formatted(""), ProviderUpdate.class);
+        final var cleared = mapper.readValue(payload.formatted(",\"defaultModelId\":null"), ProviderUpdate.class);
+        final var selected = mapper.readValue(payload.formatted(",\"defaultModelId\":\"sol\""), ProviderUpdate.class);
+        assertFalse(omitted.hasDefaultModelId());
+        assertTrue(cleared.hasDefaultModelId());
+        assertNull(cleared.defaultModelId());
+        assertTrue(selected.hasDefaultModelId());
+        assertEquals("sol", selected.defaultModelId());
+        assertThrows(JsonMappingException.class,
+                () -> mapper.readValue(payload.formatted(",\"defaultModelId\":42"), ProviderUpdate.class));
+    }
+
+    @Test
+    void executionModelPolicyReadsLegacySettingsWithoutApprovingAdditionalModels() throws Exception {
+        final var policy = new ObjectMapper().readValue("""
+                {"copilot":{"disabled":true,"enabledModels":null,"disabledModels":["opus"],"customOrder":true}}
+                """, ExecutionModelPolicy.class);
+
+        assertTrue(policy.copilot().disabled());
+        assertTrue(policy.copilot().enabledModels().isEmpty());
+        assertNull(policy.copilot().defaultModelId());
+        assertFalse(policy.opencode().disabled());
+        assertTrue(policy.opencode().enabledModels().isEmpty());
+    }
 
     @Test
     void testReviewFeedbackMetricsResponse_shouldExposeComponents_whenBuilt() {

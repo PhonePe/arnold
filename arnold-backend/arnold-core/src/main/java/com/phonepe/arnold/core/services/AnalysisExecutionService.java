@@ -77,12 +77,14 @@ public class AnalysisExecutionService {
         if (request == null || request.revision() == null || request.revision().isBlank()) {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).message("A model policy and revision are required.").build();
         }
-        final var normalized = new ExecutionModelPolicy(validatePolicy(COPILOT, request.copilot()),
-                validatePolicy(OPENCODE, request.opencode()));
         final var current = store.getVersioned(POLICY_ID);
-        if (!request.revision().equals(current.map(this::savedPolicy).orElse(INITIAL_POLICY).revision())) {
+        final var saved = current.map(this::savedPolicy).orElse(INITIAL_POLICY);
+        if (!request.revision().equals(saved.revision())) {
             throw policyConflict();
         }
+        final var normalized = new ExecutionModelPolicy(
+                validatePolicy(COPILOT, request.copilot(), saved.policy().copilot()),
+                validatePolicy(OPENCODE, request.opencode(), saved.policy().opencode()));
         final var revision = UUID.randomUUID().toString();
         try {
             final var document = mapper.<ObjectNode>valueToTree(normalized).put("revision", revision);
@@ -212,7 +214,7 @@ public class AnalysisExecutionService {
         return mapper.treeToValue(value, ProviderPolicy.class);
     }
 
-    private static ProviderPolicy validatePolicy(final String harness, final ProviderUpdate policy) {
+    private static ProviderPolicy validatePolicy(final String harness, final ProviderUpdate policy, final ProviderPolicy saved) {
         if (policy == null || policy.disabled() == null || policy.enabledModels() == null) {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR)
                     .message("Provide disabled and enabledModels for " + harness + ".").build();
@@ -223,7 +225,14 @@ public class AnalysisExecutionService {
                         .message("Invalid model ID in the " + harness + " allowlist.").build();
             }
         }
-        return new ProviderPolicy(policy.disabled(), policy.enabledModels().stream().distinct().toList());
+        final var defaultId = policy.hasDefaultModelId() ? policy.defaultModelId() : saved.defaultModelId();
+        final boolean approvedDefault = defaultId != null && policy.enabledModels().contains(defaultId);
+        if (policy.hasDefaultModelId() && defaultId != null && !approvedDefault) {
+            throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR)
+                    .message("The default model must be approved for " + harness + ".").build();
+        }
+        return new ProviderPolicy(policy.disabled(), policy.enabledModels().stream().distinct().toList(),
+                approvedDefault ? defaultId : null);
     }
 
     private HarnessOption option(final String user, final boolean copilot, final ProviderPolicy policy) {
@@ -235,7 +244,13 @@ public class AnalysisExecutionService {
         final var option = copilot ? copilotOption(user) : opencodeOption();
         if (!option.available()) return option;
         final var approved = new HashSet<>(policy.enabledModels());
-        final var models = option.models().stream().filter(model -> approved.contains(model.id())).toList();
+        var models = option.models().stream().filter(model -> approved.contains(model.id())).toList();
+        final var defaultId = policy.defaultModelId();
+        if (defaultId != null && models.stream().anyMatch(model -> defaultId.equals(model.id()))) {
+            models = models.stream()
+                    .map(model -> new HarnessOption.Model(model.id(), model.name(), defaultId.equals(model.id())))
+                    .toList();
+        }
         return new HarnessOption(option.id(), option.name(), !models.isEmpty(),
                 models.isEmpty() ? "No available models for this provider are allowed by your Arnold administrator." : option.message(), models);
     }

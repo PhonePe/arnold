@@ -218,8 +218,11 @@ test('history deep links use a direct lookup instead of paging through global hi
   assert.deepEqual(requests, ['/api/analyses/v1?mergeRequestId=gitlab%3A42%3A7&limit=1']);
 });
 
-test('model policy writes send the loaded revision and return the saved revision', async () => {
-  const policy = { copilot: { disabled: false, enabledModels: ['other-account-model'] }, opencode: { disabled: false, enabledModels: [] } };
+test('model policy writes preserve the default model and use the loaded revision', async () => {
+  const policy = {
+    copilot: { disabled: false, enabledModels: ['opus', 'sol'], defaultModelId: 'sol' },
+    opencode: { disabled: false, enabledModels: [], defaultModelId: null },
+  };
   const context = vm.createContext({
     Headers,
     fetch: async (url, options) => {

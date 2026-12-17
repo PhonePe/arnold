@@ -139,8 +139,8 @@ class AnalysisExecutionServiceTest {
         assertEquals("approved", service.resolveModel("alice", new ExecutionOptions("copilot", null)));
         assertEquals("openai/APPROVED", service.resolveModel("alice", new ExecutionOptions("opencode", null)));
         assertThrows(ArnoldError.class, () -> admin.updatePolicy(
-                new UpdateRequest(admin.settings("alice").revision(), new ProviderUpdate(false, List.of()),
-                        new ProviderUpdate(false, List.of("invalid")))));
+                new UpdateRequest(admin.settings("alice").revision(), new ProviderUpdate(false, List.of(), null),
+                        new ProviderUpdate(false, List.of("invalid"), null))));
         assertEquals(policy, service.settings("alice").policy());
 
         final var newModel = new HarnessOption.Model("new-model", "New model", false);
@@ -158,6 +158,74 @@ class AnalysisExecutionServiceTest {
         assertThrows(ArnoldError.class, () -> service.resolveModel("bob", new ExecutionOptions("copilot", "new-model")));
         save(admin, expanded);
         assertEquals(List.of(newModel), service.options("bob").get(0).models());
+    }
+
+    @Test
+    void adminDefaultOverridesTheProviderOnlyWhenAvailableAndDoesNotReorderModels() {
+        final var config = new ArnoldCoreConfiguration();
+        config.getCopilotConfiguration().setEnabled(true);
+        config.getCopilotConfiguration().setJobTokenExchangeEnabled(true);
+        final var connections = mock(CopilotConnectionService.class);
+        final var opus = new HarnessOption.Model("opus", "Opus", true);
+        final var neon = new HarnessOption.Model("neon", "Neon", false);
+        final var sol = new HarnessOption.Model("sol", "Sol", false);
+        final var unapproved = new HarnessOption.Model("unapproved", "Unapproved", false);
+        when(connections.status(anyString())).thenReturn(new CopilotConnectionResponse(true, true, "gh-user", "connected", null, null));
+        when(connections.models("alice")).thenReturn(List.of(opus, neon, sol, unapproved));
+        when(connections.models("bob")).thenReturn(List.of(neon, opus, unapproved));
+        when(connections.models("carol")).thenReturn(List.of(unapproved, neon));
+        final var store = mock(ClusterControlStore.class);
+        mockPolicyStorage(store, new AtomicReference<>());
+        final var service = new AnalysisExecutionService(config, connections, mock(ModelCatalog.class), store, Jackson.newObjectMapper());
+        final var approved = List.of("sol", "neon", "opus");
+        final var policy = new ExecutionModelPolicy(new ProviderPolicy(false, approved, "sol"), null);
+        save(service, policy);
+        assertEquals(policy, service.settings("alice").policy());
+        assertEquals(List.of(new HarnessOption.Model("opus", "Opus", false), neon, new HarnessOption.Model("sol", "Sol", true)),
+                service.options("alice").get(0).models());
+        assertEquals(List.of(neon, opus), service.options("bob").get(0).models());
+        assertEquals(List.of(neon), service.options("carol").get(0).models());
+        assertEquals("sol", service.resolveModel("alice", new ExecutionOptions("copilot", null)));
+        assertEquals("opus", service.resolveModel("bob", new ExecutionOptions("copilot", null)));
+        assertEquals("neon", service.resolveModel("carol", new ExecutionOptions("copilot", null)));
+        assertEquals("opus", service.resolveModel("alice", new ExecutionOptions("copilot", "opus")));
+
+        assertThrows(ArnoldError.class, () -> save(service,
+                new ExecutionModelPolicy(new ProviderPolicy(false, approved, "unapproved"), null)));
+        assertEquals(policy, service.settings("alice").policy());
+
+        save(service, new ExecutionModelPolicy(new ProviderPolicy(false, approved), null));
+        assertEquals(List.of(opus, neon, sol), service.options("alice").get(0).models());
+    }
+
+    @Test
+    void legacyPolicyWritesPreserveAnApprovedDefaultButExplicitNullClearsIt() throws Exception {
+        final var store = mock(ClusterControlStore.class);
+        mockPolicyStorage(store, new AtomicReference<>());
+        final var mapper = Jackson.newObjectMapper();
+        final var service = new AnalysisExecutionService(new ArnoldCoreConfiguration(),
+                mock(CopilotConnectionService.class), mock(ModelCatalog.class), store, mapper);
+        final var approved = List.of("opus", "sol");
+        final var policy = new ExecutionModelPolicy(new ProviderPolicy(false, approved, "sol"), null);
+        save(service, policy);
+        final var legacy = new ProviderUpdate(true, approved);
+        assertFalse(mapper.valueToTree(legacy).has("defaultModelId"));
+        assertTrue(mapper.valueToTree(new ProviderUpdate(true, approved, null)).path("defaultModelId").isNull());
+        final var omitted = """
+                {"revision":"%s","copilot":{"disabled":true,"enabledModels":["opus","sol"%s]%s},
+                 "opencode":{"disabled":false,"enabledModels":[]}}
+                """;
+        final var kept = service.updatePolicy(mapper.readValue(
+                omitted.formatted(service.settings("alice").revision(), ",\"neon\"", ""), UpdateRequest.class));
+        assertEquals(new ProviderPolicy(true, List.of("opus", "sol", "neon"), "sol"), kept.policy().copilot());
+        final var cleared = service.updatePolicy(mapper.readValue(
+                omitted.formatted(kept.revision(), "", ",\"defaultModelId\":null"), UpdateRequest.class));
+        assertNull(cleared.policy().copilot().defaultModelId());
+
+        save(service, policy);
+        final var revoked = service.updatePolicy(new UpdateRequest(service.settings("alice").revision(),
+                new ProviderUpdate(false, List.of("opus")), new ProviderUpdate(false, List.of())));
+        assertNull(revoked.policy().copilot().defaultModelId());
     }
 
     @Test
@@ -195,7 +263,7 @@ class AnalysisExecutionServiceTest {
         assertFalse(service.options("admin").get(1).available());
 
         stored.set(new ClusterControlRecord(id, "SETTING",
-                "{\"copilot\":{\"disabled\":false,\"disabledModels\":[\"blocked\"]},"
+                "{\"copilot\":{\"disabled\":false,\"disabledModels\":[\"blocked\"],\"customOrder\":true},"
                         + "\"opencode\":{\"disabled\":true,\"disabledModels\":[]}}", null, 0, 1));
         assertEquals(new ExecutionModelPolicy(new ProviderPolicy(false, List.of()), new ProviderPolicy(true, List.of())),
                 service.settings("admin").policy());
@@ -269,8 +337,11 @@ class AnalysisExecutionServiceTest {
     }
 
     private static UpdateRequest update(final String revision, final ExecutionModelPolicy policy) {
-        return new UpdateRequest(revision, new ProviderUpdate(policy.copilot().disabled(), policy.copilot().enabledModels()),
-                new ProviderUpdate(policy.opencode().disabled(), policy.opencode().enabledModels()));
+        return new UpdateRequest(revision, providerUpdate(policy.copilot()), providerUpdate(policy.opencode()));
+    }
+
+    private static ProviderUpdate providerUpdate(final ProviderPolicy policy) {
+        return new ProviderUpdate(policy.disabled(), policy.enabledModels(), policy.defaultModelId());
     }
 
     private static void mockPolicyStorage(final ClusterControlStore store, final AtomicReference<ClusterControlRecord> persisted) {
