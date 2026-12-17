@@ -451,6 +451,9 @@ class GenerateSmartDiffArtifacts(Node):
             branch = shared.copy()
             try:
                 FetchMRReviewStatus().run(branch)
+                if len(branch.get("previous_review_comments", [])) > 1000:
+                    logger.warning("Skipping comment assessment: Smart Diff callback accepts at most 1000 comments")
+                    return "failed", None
                 AnalyzePreviousCommentStatus(max_retries=2, wait=10).run(branch)
                 return "completed", build_comment_assessments(branch)
             except Exception as error:

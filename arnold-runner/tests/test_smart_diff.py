@@ -232,7 +232,8 @@ def test_flow_connects_smart_diff_work_as_pocketflow_nodes():
     ]
 
 
-def test_generation_runs_story_and_assessment_in_parallel():
+@pytest.mark.parametrize("oversized", [False, True])
+def test_generation_runs_story_and_assessment_in_parallel(oversized):
     barrier = Barrier(2)
     shared = callback_shared(dry_run=True)
 
@@ -245,10 +246,9 @@ def test_generation_runs_story_and_assessment_in_parallel():
 
     def comments_run(_node, branch):
         barrier.wait(timeout=1)
-        branch.update(comment_fetch_succeeded=True, previous_review_comments=[])
+        branch.update(comment_fetch_succeeded=True, previous_review_comments=[{}] * 1001 if oversized else [])
 
-    def assessment_run(_node, branch):
-        branch.update(comment_analysis_succeeded=True, comment_analysis_results=[])
+    assessment_run = Mock(side_effect=lambda branch: branch.update(comment_analysis_succeeded=True, comment_analysis_results=[]))
 
     with patch("flows.code_reviews.review.nodes.ExecuteReviewSummary.run", story_run), \
             patch("flows.code_reviews.smart_diff.nodes.OrganizeSmartDiff.run", organize_run), \
@@ -256,9 +256,11 @@ def test_generation_runs_story_and_assessment_in_parallel():
             patch("flows.code_reviews.review.nodes.AnalyzePreviousCommentStatus.run", assessment_run):
         result = GenerateSmartDiffArtifacts().exec(shared)
 
+    assert assessment_run.call_count == (0 if oversized else 1)
     assert result == {
         "smart_diff_summary": "Story", "smart_diff_groups": [{"id": "g1"}],
-        "comment_assessment_status": "completed", "comment_assessments": [],
+        "comment_assessment_status": "failed" if oversized else "completed",
+        "comment_assessments": None if oversized else [],
     }
 
 
