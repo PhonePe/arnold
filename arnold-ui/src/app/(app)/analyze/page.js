@@ -413,9 +413,10 @@ function AnalyzeContent() {
       const nextMergeRequest = await resolveMergeRequest(target, providerForUrl(target), { signal: controller.signal });
       if (controller.signal.aborted) return;
       setMergeRequest(nextMergeRequest);
-      if (nextMergeRequest.id !== initialMergeRequestId) {
+      if (nextMergeRequest.id !== initialMergeRequestId || searchParams.has('groupId')) {
         resolvedMergeRequestId.current = nextMergeRequest.id;
         const params = new URLSearchParams(searchParams.toString());
+        params.delete('groupId');
         params.set('mergeRequestId', nextMergeRequest.id);
         router.replace(`/analyze?${params}`, { scroll: false });
       }
