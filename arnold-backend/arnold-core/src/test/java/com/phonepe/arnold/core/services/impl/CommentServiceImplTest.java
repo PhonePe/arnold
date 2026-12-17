@@ -26,9 +26,11 @@ import com.phonepe.arnold.core.provider.VersionControlProviders;
 import com.phonepe.arnold.core.services.ReviewFeedbackService;
 import com.phonepe.arnold.core.services.VersionControlSyncService;
 import com.phonepe.arnold.core.model.review.CommentAssessmentRecord;
+import com.phonepe.arnold.core.model.review.SmartDiffRecord;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeCommentStore;
+import com.phonepe.arnold.core.storage.aerospike.AerospikeSmartDiffStore;
 import com.phonepe.arnold.models.comment.CommentResponse;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument;
 import com.phonepe.arnold.models.request.AcceptanceStatus;
@@ -52,13 +54,14 @@ class CommentServiceImplTest {
     private final ReviewFeedbackService reviewFeedbackService = mock(ReviewFeedbackService.class);
     private final AerospikeAnalysisRunStore analysisRunStore = mock(AerospikeAnalysisRunStore.class);
     private final AerospikeCommentAssessmentStore assessmentStore = mock(AerospikeCommentAssessmentStore.class);
+    private final AerospikeSmartDiffStore smartDiffStore = mock(AerospikeSmartDiffStore.class);
     private CommentServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new CommentServiceImpl(commentStore, providers, syncService, reviewFeedbackService,
                 analysisRunStore, new com.phonepe.arnold.core.ArnoldCoreConfiguration(),
-                assessmentStore);
+                assessmentStore, smartDiffStore);
         when(providers.get(VersionControlProviderType.GITLAB)).thenReturn(provider);
         when(commentStore.list()).thenReturn(List.of());
         when(provider.listDrafts(10L, 12L, "user-1")).thenReturn(List.of());
@@ -93,6 +96,28 @@ class CommentServiceImplTest {
         assertEquals(AcceptanceStatus.APPLIED, result.get(0).acceptanceStatus());
         assertEquals("b".repeat(40), result.get(0).assessedSha());
         assertEquals("Fixed", result.get(0).assessmentReasoning());
+    }
+
+    @Test
+    void testList_shouldUsePreviousCommittedVerdict_whenRegenerationFailed() {
+        when(provider.listDiscussions(10L, 12L, "user-1")).thenReturn(List.of(comment()));
+        final var head = "b".repeat(40);
+        final var ref = "smart-diff:gitlab:10:12:";
+        final var legacy = CommentAssessmentRecord.key(10L, 12L, 7L);
+        final var committed = legacy + ":accepted";
+        final var failed = new SmartDiffRecord(ref + head, head, "failed", List.of(), 300L, "error")
+                .withAssessmentKeys(Map.of(7L, committed));
+        when(smartDiffStore.getByRefId(ref)).thenReturn(List.of(failed));
+        when(assessmentStore.get(List.of(legacy, committed))).thenReturn(Map.of(
+                legacy, new CommentAssessmentRecord(legacy, 10L, 12L, 7L, "d", AcceptanceStatus.IGNORED,
+                        0.9, "Old", false, "a".repeat(40), 100L),
+                committed, new CommentAssessmentRecord(committed, 10L, 12L, 7L, "d", AcceptanceStatus.APPLIED,
+                        0.9, "Fixed", false, head, 200L)));
+
+        final var result = service.list(VersionControlProviderType.GITLAB, 10L, 12L, "user-1");
+
+        assertEquals(AcceptanceStatus.APPLIED, result.get(0).acceptanceStatus());
+        assertEquals(head, result.get(0).assessedSha());
     }
 
     @Test

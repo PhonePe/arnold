@@ -60,8 +60,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BooleanSupplier;
 
 @Slf4j
 @Singleton
@@ -267,7 +265,8 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
                 selection = executions.prepareSelection(userId, request.getExecution());
                 prepared = true;
             }
-            final var queued = queued(id, request.getHeadSha(), userId, request.getExecution());
+            final var queued = queued(id, request.getHeadSha(), userId, request.getExecution())
+                    .withAssessmentKeys(current.map(value -> value.value().assessmentKeys()).orElse(Map.of()));
             try {
                 if (current.isEmpty()) smartDiffStore.create(queued);
                 else smartDiffStore.checkAndUpdate(queued, current.get().version());
@@ -287,7 +286,7 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
     public SmartDiffResponse updateSmartDiff(final VersionControlProviderType provider, final long projectId, final long iid,
                                              final SmartDiffResultRequest request) {
         final var id = SmartDiffRecord.key(provider, projectId, iid, request.getHeadSha());
-        final var assessmentsSaved = new AtomicReference<Boolean>();
+        var staged = Optional.of(Map.<Long, String>of());
         for (var attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt++) {
             final var current = smartDiffStore.getWithVersion(id)
                     .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
@@ -306,9 +305,11 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
                     throw ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build();
                 }
             }
-            final var updated = completedRecord(id, current.value(), request,
-                    () -> assessmentsSaved.updateAndGet(saved -> saved != null ? saved
-                            : saveAssessments(provider, projectId, iid, request)));
+            if (attempt == 0 && COMPLETED.equals(request.getStatus())
+                    && COMPLETED.equals(request.getCommentAssessmentStatus())) {
+                staged = stageAssessments(provider, projectId, iid, request);
+            }
+            final var updated = completedRecord(id, current.value(), request, staged);
             try {
                 smartDiffStore.checkAndUpdate(updated, current.version());
                 projectSmartDiff(updated);
@@ -329,12 +330,16 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
 
     private SmartDiffRecord completedRecord(final String id, final SmartDiffRecord current,
                                             final SmartDiffResultRequest request,
-                                            final BooleanSupplier assessmentsSaved) {
+                                            final Optional<Map<Long, String>> staged) {
         var assessmentStatus = orElse(request.getCommentAssessmentStatus(), current.commentAssessmentStatus());
         var assessedCount = orElse(request.getAssessedCommentCount(), current.assessedCommentCount());
-        if (COMPLETED.equals(request.getStatus()) && COMPLETED.equals(request.getCommentAssessmentStatus())
-                && !assessmentsSaved.getAsBoolean()) {
+        final var keys = new HashMap<>(current.assessmentKeys());
+        staged.ifPresent(keys::putAll);
+        if (staged.isEmpty() || FAILED.equals(request.getStatus()) || FAILED.equals(assessmentStatus)) {
             assessmentStatus = FAILED;
+            assessedCount = 0;
+        } else if (!COMPLETED.equals(request.getStatus()) && COMPLETED.equals(assessmentStatus)) {
+            assessmentStatus = request.getStatus();
             assessedCount = 0;
         }
         return new SmartDiffRecord(id, request.getHeadSha(), request.getExecutionId(),
@@ -342,31 +347,42 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
                 request.getErrorMessage(), assessmentStatus, assessedCount,
                 current.requestedBy(), current.execution(), current.requestedAt(),
                 orElse(request.getUsage(), current.usage()),
-                current.pipelineId());
+                current.pipelineId(), keys);
     }
 
-    private boolean saveAssessments(final VersionControlProviderType provider, final long projectId, final long iid,
-                                    final SmartDiffResultRequest request) {
+    private Optional<Map<Long, String>> stageAssessments(final VersionControlProviderType provider,
+                                                         final long projectId, final long iid,
+                                                         final SmartDiffResultRequest request) {
+        final var assessments = request.getCommentAssessments();
+        if (assessments == null) return Optional.of(Map.of()); // Older runners reported only a count.
+        if (!Objects.equals(request.getAssessedCommentCount(), assessments.size())) return Optional.empty();
+        // Duplicate callbacks for one execution must never overwrite one another's staged values.
+        final var batch = UUID.randomUUID().toString();
         final var assessedAt = System.currentTimeMillis();
+        final var keys = new HashMap<Long, String>();
         try {
-            Optional.ofNullable(request.getCommentAssessments()).orElse(List.of())
-                    .forEach(assessment -> assessmentStore.upsert(CommentAssessmentRecord.builder()
-                            .id(CommentAssessmentRecord.key(provider, projectId, iid, assessment.getNoteId()))
-                            .projectId(projectId)
-                            .mrIid(iid)
-                            .noteId(assessment.getNoteId())
-                            .discussionId(assessment.getDiscussionId())
-                            .acceptanceStatus(assessment.getStatus())
-                            .score(assessment.getScore())
-                            .reasoning(assessment.getReasoning())
-                            .hasSuggestion(assessment.getHasSuggestion())
-                            .assessedSha(request.getHeadSha())
-                            .assessedAt(assessedAt)
-                            .build()));
-            return true;
+            for (final var assessment : assessments) {
+                final var key = CommentAssessmentRecord.key(provider, projectId, iid, assessment.getNoteId())
+                        + ":" + batch;
+                if (keys.put(assessment.getNoteId(), key) != null) return Optional.empty();
+                assessmentStore.create(CommentAssessmentRecord.builder()
+                        .id(key)
+                        .projectId(projectId)
+                        .mrIid(iid)
+                        .noteId(assessment.getNoteId())
+                        .discussionId(assessment.getDiscussionId())
+                        .acceptanceStatus(assessment.getStatus())
+                        .score(assessment.getScore())
+                        .reasoning(assessment.getReasoning())
+                        .hasSuggestion(assessment.getHasSuggestion())
+                        .assessedSha(request.getHeadSha())
+                        .assessedAt(assessedAt)
+                        .build());
+            }
+            return Optional.of(keys);
         } catch (RuntimeException failure) {
             log.warn("Could not store comment assessments for {}:{}", projectId, iid, failure);
-            return false;
+            return Optional.empty();
         }
     }
 
@@ -569,7 +585,7 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
             }
             final var failed = new SmartDiffRecord(queued.id(), queued.headSha(), queued.executionId(), FAILED, null,
                     List.of(), System.currentTimeMillis(), DISPATCH_ERROR, FAILED, 0, queued.requestedBy(),
-                    queued.execution(), queued.requestedAt());
+                    queued.execution(), queued.requestedAt()).withAssessmentKeys(queued.assessmentKeys());
             try {
                 smartDiffStore.checkAndUpdate(failed, current.get().version());
                 projectSmartDiff(failed);

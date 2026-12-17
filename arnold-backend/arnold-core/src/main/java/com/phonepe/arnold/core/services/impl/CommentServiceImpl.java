@@ -19,6 +19,7 @@ package com.phonepe.arnold.core.services.impl;
 import com.phonepe.arnold.core.ArnoldCoreConfiguration;
 import com.phonepe.arnold.core.model.comment.CommentRecord;
 import com.phonepe.arnold.core.model.review.CommentAssessmentRecord;
+import com.phonepe.arnold.core.model.review.SmartDiffRecord;
 import com.phonepe.arnold.core.model.persona.PersonaAttribution;
 import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
 import com.phonepe.arnold.core.model.vcs.PublishedComment;
@@ -28,6 +29,7 @@ import com.phonepe.arnold.core.services.ReviewFeedbackService;
 import com.phonepe.arnold.core.services.VersionControlSyncService;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore;
+import com.phonepe.arnold.core.storage.aerospike.AerospikeSmartDiffStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeCommentStore;
 import com.phonepe.arnold.models.comment.CommentResponse;
 import com.phonepe.arnold.models.comment.CreateDiscussionRequest;
@@ -42,6 +44,7 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +62,7 @@ public class CommentServiceImpl implements CommentService {
     private final AerospikeAnalysisRunStore analysisRunStore;
     private final String aiAuthor;
     private final AerospikeCommentAssessmentStore assessmentStore;
+    private final AerospikeSmartDiffStore smartDiffStore;
 
     @Inject
     public CommentServiceImpl(final AerospikeCommentStore commentStore,
@@ -67,7 +71,8 @@ public class CommentServiceImpl implements CommentService {
                               final ReviewFeedbackService reviewFeedbackService,
                               final AerospikeAnalysisRunStore analysisRunStore,
                               final ArnoldCoreConfiguration configuration,
-                              final AerospikeCommentAssessmentStore assessmentStore) {
+                              final AerospikeCommentAssessmentStore assessmentStore,
+                              final AerospikeSmartDiffStore smartDiffStore) {
         this.aiAuthor = configuration.getAnalysisConfiguration().getAiCommentAuthor();
         this.commentStore = commentStore;
         this.providers = providers;
@@ -75,6 +80,7 @@ public class CommentServiceImpl implements CommentService {
         this.reviewFeedbackService = reviewFeedbackService;
         this.analysisRunStore = analysisRunStore;
         this.assessmentStore = assessmentStore;
+        this.smartDiffStore = smartDiffStore;
     }
 
     @Override
@@ -338,11 +344,17 @@ public class CommentServiceImpl implements CommentService {
         }
         try {
             final var assessments = new HashMap<Long, CommentAssessmentRecord>();
-            assessmentStore.get(comments.stream()
-                            .map(comment -> CommentAssessmentRecord.key(provider, projectId, mrIid, comment.numericId()))
-                            .distinct().toList())
+            final var notes = comments.stream().map(PublishedComment::numericId).distinct().toList();
+            final var keys = new LinkedHashSet<String>();
+            // Legacy verdicts live at the note key; new verdicts are reachable only through a winning CAS.
+            notes.forEach(note -> keys.add(CommentAssessmentRecord.key(provider, projectId, mrIid, note)));
+            for (final var diff : smartDiffStore.getByRefId(SmartDiffRecord.key(provider, projectId, mrIid, ""))) {
+                notes.stream().map(diff.assessmentKeys()::get).filter(Objects::nonNull).forEach(keys::add);
+            }
+            assessmentStore.get(List.copyOf(keys))
                     .values().stream().filter(Objects::nonNull)
-                    .forEach(record -> assessments.put(record.noteId(), record));
+                    .forEach(record -> assessments.merge(record.noteId(), record,
+                            (left, right) -> left.assessedAt() >= right.assessedAt() ? left : right));
             return assessments;
         } catch (RuntimeException error) {
             log.warn("Could not enrich discussions with comment assessments for projectId={}, mrIid={}",
