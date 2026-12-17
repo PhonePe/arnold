@@ -20,6 +20,7 @@ import com.livetheoogway.crudstore.core.ConcurrentUpdateException;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.events.ArnoldSignalPublisher;
+import com.phonepe.arnold.core.events.ExportEvent;
 import com.phonepe.arnold.core.model.analysis.AnalysisRun;
 import com.phonepe.arnold.core.model.analysis.PersonaReviewResult;
 import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
@@ -41,6 +42,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import java.util.Map;
 import java.util.HashMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -134,6 +136,12 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
                 publishUsage(run, result);
                 if (completed) {
                     completeStateMachine(next);
+                    try {
+                        signals.publish(new ExportEvent("analysis_completed:" + next.id(), next.updatedAt(),
+                                "arnold.analysis.completed", "v1", Map.of("runId", next.id())));
+                    } catch (RuntimeException e) {
+                        log.warn("Failed to export analysis completion for run {}", next.id(), e);
+                    }
                     notifyFinished(next);
                 }
                 return;

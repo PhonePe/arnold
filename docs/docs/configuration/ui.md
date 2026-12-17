@@ -29,6 +29,29 @@
 | `ARNOLD_UI_URL` | `auth.publicUrl` |
 | `ARNOLD_UI_JWT_SECRET` | `auth.sessionSecret` |
 | `ARNOLD_ALLOW_DEV_AUTH` | Permits `auth.mode: dev` in the container |
+| `ARNOLD_UI_CONFIG_PROVIDER` | Loads configuration from a module instead of `production.yaml` (below) |
+| `ARNOLD_DEV_ORIGINS` | Hostnames other than `localhost` that may load dev-server assets, for `pnpm dev` behind a custom host |
+
+## Extending the UI
+
+For an identity provider that the built-in GitHub and OpenID Connect sign-in cannot cover, set `auth.mode: adapter`:
+
+```yaml
+auth:
+  mode: adapter
+  adapter: /app/auth-adapter/index.cjs     # absolute path
+  adapterConfig: { ... }                    # passed to the adapter
+```
+
+The module exports `(adapterConfig) => ({ routes(app), guardPage(req, res, next), guardApi(req, res, next) })`:
+`routes` mounts the sign-in routes on the Express app, `guardPage` protects pages and `guardApi` protects `/api`, setting
+`Authorization: Bearer <token>` for the backend. Pair it with a backend [plugin](../development/plugins.md) that verifies
+that token.
+
+`ARNOLD_UI_CONFIG_PROVIDER` names a module exporting an async function that returns YAML text (or `null` to use
+`production.yaml`), for example to read configuration from a configuration service. It runs once at container startup and
+the result is validated like `production.yaml`. Provider output is used in memory; the mounted fallback file is never
+rewritten and can be read-only.
 
 ## Endpoints served by the UI server
 

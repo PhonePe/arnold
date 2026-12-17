@@ -6,6 +6,8 @@ Java 17, Dropwizard, Guice, JUnit 5. Aerospike is the source of truth; Elasticse
 |-----------------|-----------------------------------------------------------------------------|
 | `arnold-server` | Dropwizard application; wires `ArnoldBundle`. Config in `config/`.          |
 | `arnold-core`   | Resources, services, forge clients, auth, runner dispatch, storage.         |
+| `arnold-plugin-api` | Plugin contract (`ArnoldPlugin`, `PluginContext`, `ConfigurationSourcePlugin`). |
+| `plugins/*` | Reference plugins, built and tested with the reactor. |
 | `arnold-models` | Request, response and document models (`com.phonepe.arnold.models`).        |
 
 ## Build, run, debug
@@ -109,6 +111,13 @@ every `repositorySync.intervalSeconds` (default 300).
 
 Endpoints: `GET /repository-syncs/v1/status`, `GET|POST /admin/v1/repository-sync` (superadmin). Env:
 `ARNOLD_REPOSITORY_SYNC_ENABLED`, `ARNOLD_REPOSITORY_SYNC_INTERVAL_SECONDS`, `ARNOLD_GITLAB_SYNC_GROUPS`.
+
+### Plugins
+
+Organisation-specific code (identity, configuration, catalogs, exporters) is a plugin jar, never a fork. Loading is in
+`server.plugin`: `Plugins` finds `ArnoldPlugin`s with `ServiceLoader`; `PluginModule` installs their modules once
+configuration is loaded. When adding a seam for a plugin, bind the core default with `OptionalBinder#setDefault`
+(or a `Multibinder` for sets) and cover the override in a test. See `docs/docs/development/plugins.md`.
 
 ### Runner dispatch
 

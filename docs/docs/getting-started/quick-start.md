@@ -14,7 +14,7 @@ cp deploy/.env.example .env
 docker compose up
 ```
 
-This pulls the released images (`ARNOLD_VERSION`, default `v1.0.0`). To run local code changes, see
+This pulls the released images (`ARNOLD_VERSION`, default `v1.0.1`). To run local code changes, see
 [Building](../development/building.md#run-the-stack-from-source).
 
 Open <http://localhost:3000>.

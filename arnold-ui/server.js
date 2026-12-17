@@ -15,21 +15,12 @@
  */
 
 const next = require('next');
-const config = require('config');
 const express = require('express');
 const proxy = require('express-http-proxy');
 const path = require('path');
 const { createAuth } = require('./auth');
 
-const dev = process.env.NODE_ENV === 'development' || config.get('application.devMode');
-const serverHost = config.get('server.host');
-const serverPort = config.get('server.port');
-const app = next({ dev, hostname: serverHost, port: serverPort });
-const handle = app.getRequestHandler();
-
-if (dev) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-
-const resolveApiTarget = () => {
+const resolveApiTarget = (config) => {
   // In deployment, check for API URL in environment variables
   const apiUrl = process.env.ARNOLD_API_URL;
 
@@ -48,9 +39,9 @@ const resolveApiTarget = () => {
   }
 
   // Fall back to config file
-  let apiHost = config.get('api.host');
-  const apiDomain = config.get('api.domain');
-  const apiPort = config.get('api.port');
+  let { host: apiHost } = config.api;
+  const { domain: apiDomain, port: apiPort } = config.api;
+  if ([apiHost, apiDomain, apiPort].includes(undefined)) throw new Error('Expected api.host, api.domain and api.port');
 
   console.log(`[API Target] Config values - host: ${apiHost}, domain: ${apiDomain}, port: ${apiPort}`);
 
@@ -97,7 +88,9 @@ const isPublicPath = (req) => {
 };
 
 const createPageGuard = (auth) => (req, res, next) => {
-  if (auth.mode === 'dev' || isPublicPath(req) || auth.session(req)) return next();
+  if (auth.mode === 'dev' || isPublicPath(req)) return next();
+  if (auth.mode === 'adapter') return auth.guardPage(req, res, next);
+  if (auth.session(req)) return next();
   const target = encodeURIComponent(req.originalUrl || '/');
   return res.redirect(`/auth/login?successRedirect=${target}`);
 };
@@ -111,16 +104,29 @@ const isWebhook = (req) => req.method === 'POST' && WEBHOOK_PATHS.has(req.path)
 // Signed-in users get their session forwarded; callers without a session but with their own Authorization header
 // (API keys, runner tokens) are passed through and authenticated by the backend.
 const requireApiSession = (auth) => (req, res, next) => {
+  if (auth.mode === 'adapter') {
+    if (req.headers.authorization || isWebhook(req)) return next();
+    return auth.guardApi(req, res, next);
+  }
   if (auth.mode === 'dev' || auth.bearer(req) || req.headers.authorization || isWebhook(req)) return next();
   return res.status(401).json({ success: false, errorCode: 'SESSION_EXPIRED', errorMessage: 'Sign in required' });
 };
 
-app
-  .prepare()
-  .then(() => {
+const configuration = process.argv.includes('--container')
+  ? require('./scripts/load-config.cjs')()
+  : Promise.resolve(require('config'));
+
+configuration
+  .then(async (config) => {
+    const dev = process.env.NODE_ENV === 'development' || config.application.devMode;
+    const { host: serverHost, port: serverPort } = config.server;
+    if (serverHost === undefined || serverPort === undefined) throw new Error('Expected server.host and server.port');
+    const app = next({ dev, hostname: serverHost, port: serverPort });
+    const handle = app.getRequestHandler();
+    await app.prepare();
     const server = express();
-    const auth = createAuth(config.get('auth'));
-    const apiTarget = resolveApiTarget();
+    const auth = createAuth(config.auth);
+    const apiTarget = resolveApiTarget(config);
     if (auth.mode === 'dev') {
       console.warn('[auth] Development mode: no sign-in; the backend must have auth.dev.enabled=true');
     }
@@ -146,7 +152,7 @@ app
       proxy(apiTarget, {
         proxyReqOptDecorator: (proxyReqOpts, srcReq) => {
           delete proxyReqOpts.headers.cookie;
-          const token = auth.bearer(srcReq);
+          const token = auth.bearer?.(srcReq);
           if (token) {
             proxyReqOpts.headers.authorization = `Bearer ${token}`;
           }
@@ -199,6 +205,8 @@ app
     process.on('SIGINT', shutdown);
   })
   .catch((err) => {
-    console.error('Error starting server', err);
-    process.exit(1);
+    // Rethrow so Node reports the failure and exits non-zero, without an explicit log call.
+    setImmediate(() => {
+      throw err;
+    });
   });

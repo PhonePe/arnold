@@ -24,4 +24,4 @@ COPY --from=build /app/server.js /app/auth.js /app/next.config.mjs ./
 COPY --from=build /app/scripts/load-config.cjs ./scripts/load-config.cjs
 RUN mkdir -p /app/config
 EXPOSE 3000
-CMD ["sh", "-c", "node scripts/load-config.cjs && exec node server.js"]
+CMD ["node", "server.js", "--container"]
