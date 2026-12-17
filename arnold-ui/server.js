@@ -205,7 +205,8 @@ configuration
     process.on('SIGINT', shutdown);
   })
   .catch((err) => {
-    // The error may embed configuration values sourced from the environment.
-    console.error('Error starting server:', err instanceof Error ? err.name : 'unknown error');
-    process.exit(1);
+    // Rethrow so Node reports the failure and exits non-zero, without an explicit log call.
+    setImmediate(() => {
+      throw err;
+    });
   });
