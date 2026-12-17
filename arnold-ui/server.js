@@ -205,6 +205,7 @@ configuration
     process.on('SIGINT', shutdown);
   })
   .catch((err) => {
-    console.error('Error starting server', err);
+    // The error may embed configuration values sourced from the environment.
+    console.error('Error starting server:', err instanceof Error ? err.name : 'unknown error');
     process.exit(1);
   });
