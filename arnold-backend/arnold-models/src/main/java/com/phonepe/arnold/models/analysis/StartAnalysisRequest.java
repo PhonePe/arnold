@@ -43,4 +43,7 @@ public class StartAnalysisRequest {
     String reviewContext;
     @Size(max = 3)
     List<@NotBlank String> reviewPersonaIds;
+    List<@NotBlank String> excludedReviewPersonaIds;
+    @Size(max = 64)
+    String selectionDigest;
 }

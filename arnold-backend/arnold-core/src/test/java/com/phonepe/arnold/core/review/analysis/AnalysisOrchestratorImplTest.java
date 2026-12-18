@@ -93,9 +93,11 @@ class AnalysisOrchestratorImplTest {
     void executionSelectionSurvivesDispatchAndCompletion() {
         orchestrator.startAnalysis("gitlab:42:12", request());
         assertEquals(selection, stored.get().execution());
+        assertEquals(request().personaSelection(), stored.get().personaSelection());
         orchestrator.recordPersonaCompletion("gitlab:42:12", new PersonaReviewResult(stored.get().id(), "improve",
                 PersonaReviewResult.Outcome.SUCCEEDED, null));
         assertEquals(selection, stored.get().execution());
+        assertEquals(request().personaSelection(), stored.get().personaSelection());
     }
 
     @Test
@@ -187,7 +189,9 @@ class AnalysisOrchestratorImplTest {
 
     private ReviewEventPayload.InvokeAnalysis request() {
         return new ReviewEventPayload.InvokeAnalysis(List.of("improve"), "user-1",
-                null, List.of(), null, List.of(), "fingerprint", selection);
+                null, List.of(), null, List.of(), "fingerprint", selection,
+                new com.phonepe.arnold.models.analysis.PersonaSelection(List.of(), List.of("skipped"), "digest",
+                        List.of(), 0, 12, List.of()));
     }
 
     @Test

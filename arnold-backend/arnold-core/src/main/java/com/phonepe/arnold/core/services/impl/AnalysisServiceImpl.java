@@ -29,7 +29,7 @@ import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
 import com.phonepe.arnold.core.review.analysis.AnalysisOrchestrator;
 import com.phonepe.arnold.core.services.AnalysisService;
 import com.phonepe.arnold.core.services.ChangeRequestService;
-import com.phonepe.arnold.core.services.PersonaService;
+import com.phonepe.arnold.core.services.LeaderElectionService;
 import com.phonepe.arnold.core.services.RunnerDispatcher;
 import com.phonepe.arnold.core.statemachine.GuardRejectedException;
 import com.phonepe.arnold.core.statemachine.IllegalTransitionException;
@@ -42,6 +42,7 @@ import com.phonepe.arnold.models.analysis.AnalysisPersonaResponse;
 import com.phonepe.arnold.models.analysis.AnalysisStatusResponse;
 import com.phonepe.arnold.models.analysis.AnalysisStatusResponse.Outcome;
 import com.phonepe.arnold.models.analysis.PersonaCompletionRequest;
+import com.phonepe.arnold.models.analysis.PersonaSelection;
 import com.phonepe.arnold.models.analysis.ReviewPersonaDefinition;
 import com.phonepe.arnold.models.analysis.StartAnalysisRequest;
 import com.phonepe.arnold.models.analysis.TokenUsage;
@@ -61,7 +62,8 @@ public class AnalysisServiceImpl implements AnalysisService {
     private final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine;
     private final AnalysisOrchestrator orchestrator;
     private final AerospikeAnalysisRunStore runStore;
-    private final PersonaService personaService;
+    private final PersonaSelectionResolver personas;
+    private final LeaderElectionService locks;
     private final RunnerDispatcher pipelines;
     private final ChangeRequestService changeRequests;
 
@@ -69,19 +71,19 @@ public class AnalysisServiceImpl implements AnalysisService {
     public AnalysisServiceImpl(final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine,
                                final AnalysisOrchestrator orchestrator,
                                final AerospikeAnalysisRunStore runStore,
-                               final PersonaService personaService,
+                               final PersonaSelectionResolver personas, final LeaderElectionService locks,
                                final RunnerDispatcher pipelines,
                                final ChangeRequestService changeRequests) {
         this.stateMachine = stateMachine;
         this.orchestrator = orchestrator;
         this.runStore = runStore;
-        this.personaService = personaService;
+        this.personas = personas;
+        this.locks = locks;
         this.pipelines = pipelines;
         this.changeRequests = changeRequests;
     }
 
-    @Override
-    public AnalysisResponse start(final StartAnalysisRequest request, final String userId) {
+    private ChangeRequestRecord target(final StartAnalysisRequest request) {
         if (!IMPROVE_PERSONAS.equals(request.getPersonaIds())) {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
         }
@@ -91,21 +93,69 @@ public class AnalysisServiceImpl implements AnalysisService {
         if (!record.isOpen()) {
             throw analysisNotAllowed(record.state());
         }
-        final var reviewPersonas = personaService.resolveForAnalysis(userId, request.getReviewPersonaIds());
-        final var fingerprint = Integer.toHexString(Objects.hash(request.getPersonaIds(), reviewPersonas,
-                request.getRfcUrl(), request.getJiraTickets(), request.getReviewContext(), request.getExecution()));
+        return record;
+    }
+
+    private PersonaSelectionResolver.Resolved resolve(String userId, StartAnalysisRequest request, ChangeRequestRecord record) {
+        return personas.resolve(userId, List.of(record), false, request.getReviewPersonaIds(), request.getExcludedReviewPersonaIds());
+    }
+
+    @Override
+    public PersonaSelection preview(final StartAnalysisRequest request, final String userId) {
+        return resolve(userId, request, target(request)).selection();
+    }
+
+    @Override
+    public AnalysisResponse start(final StartAnalysisRequest request, final String userId) {
+        final var record = target(request);
+        final var changeRequestId = request.getMergeRequestId();
+        final var resolved = resolve(userId, request, record);
+        final var selection = resolved.selection();
+        PersonaSelectionResolver.checkDigest(selection, request.getSelectionDigest());
+        final var fingerprint = personas.digest(java.util.Arrays.asList(request.getPersonaIds(), selection.selectionDigest(),
+                request.getRfcUrl(), request.getJiraTickets(), request.getReviewContext(), request.getExecution(),
+                record.headSha(), record.targetBranch()));
+        final var lockId = "analysis-start:" + changeRequestId;
+        final var contender = java.util.UUID.randomUUID().toString();
+        if (!locks.acquireOrRenew(lockId, contender, 120_000).leader()) {
+            final var active = active(changeRequestId);
+            if (active.isPresent()) return existing(active.get(), userId, fingerprint);
+            throw ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build();
+        }
+        try {
+            if (!selection.violations().isEmpty()) {
+                final var active = active(changeRequestId);
+                if (active.isPresent()) return existing(active.get(), userId, fingerprint);
+                PersonaSelectionResolver.validate(selection);
+            }
+            return invoke(request, userId, changeRequestId, resolved, fingerprint);
+        } finally {
+            locks.release(lockId, contender);
+        }
+
+    }
+
+    private java.util.Optional<AnalysisRun> active(String changeRequestId) {
+        return runStore.list().stream().filter(r -> changeRequestId.equals(r.mergeRequestId())
+                && "running".equals(r.status()) && !orchestrator.isAbandoned(r.id())).findFirst();
+    }
+
+    private AnalysisResponse invoke(StartAnalysisRequest request, String userId, String changeRequestId,
+                                    PersonaSelectionResolver.Resolved resolved, String fingerprint) {
         stateMachine.initialize(changeRequestId, StateInfo.of(ReviewState.CREATED, ReviewStateData.initial()));
         final StateInfo<ReviewState, ReviewStateData> state;
         try {
             state = stateMachine.fire(changeRequestId, TransitionEvent.of(ReviewEvent.INVOKE_ANALYSIS,
                     new ReviewEventPayload.InvokeAnalysis(request.getPersonaIds(), userId, request.getRfcUrl(),
                             request.getJiraTickets() == null ? List.of() : request.getJiraTickets(),
-                            request.getReviewContext(), reviewPersonas, fingerprint, request.getExecution())));
+                            request.getReviewContext(), resolved.definitions(), fingerprint, request.getExecution(), resolved.selection())));
         } catch (GuardRejectedException rejected) {
             final var currentState = stateMachine.currentState(changeRequestId);
             final var runId = currentState
                     .filter(current -> current.state() == ReviewState.ANALYSING)
                     .map(StateInfo::data).map(ReviewStateData::analysisRunId);
+            final var active = runId.flatMap(runStore::get);
+            if (active.isPresent()) return existing(active.get(), userId, fingerprint);
             throw runId.map(id -> ArnoldError.raise(ArnoldErrorCode.ANALYSIS_IN_PROGRESS)
                     .details(Map.of("runId", id)).build()).orElseGet(() ->
                     analysisNotAllowed(currentState.map(StateInfo::state).map(Enum::name).orElse(null)));
@@ -114,6 +164,13 @@ public class AnalysisServiceImpl implements AnalysisService {
                     .map(StateInfo::state).map(ReviewState::name).orElse(null));
         }
         return response(run(state.data().analysisRunId()), state.state());
+    }
+
+    private AnalysisResponse existing(AnalysisRun active, String userId, String fingerprint) {
+        if (Objects.equals(active.invokedBy(), userId) && Objects.equals(active.requestFingerprint(), fingerprint)) {
+            return response(active, ReviewState.ANALYSING);
+        }
+        throw ArnoldError.raise(ArnoldErrorCode.ANALYSIS_IN_PROGRESS).details(Map.of("runId", active.id())).build();
     }
 
     private static ArnoldError analysisNotAllowed(final String state) {
@@ -223,7 +280,7 @@ public class AnalysisServiceImpl implements AnalysisService {
                 .map(persona -> new AnalysisPersonaResponse(persona.id(), persona.name(), persona.version())).toList(),
                 run.results().values().stream().flatMap(result -> result.findings().stream()).toList(),
                 run.createdAt(), run.updatedAt(), run.execution(),
-                TokenUsage.merge(run.results().values().stream().map(PersonaReviewResult::usage).toList()));
+                TokenUsage.merge(run.results().values().stream().map(PersonaReviewResult::usage).toList()), run.personaSelection());
     }
 
     private String pipelineUrl(final Long pipelineId) {

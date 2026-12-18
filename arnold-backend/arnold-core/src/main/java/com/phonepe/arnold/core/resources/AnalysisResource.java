@@ -50,6 +50,7 @@ import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
 import javax.ws.rs.QueryParam;
 import javax.ws.rs.core.MediaType;
+import com.phonepe.arnold.models.analysis.PersonaSelection;
 import java.util.List;
 
 @Path("/analyses/v1")
@@ -61,6 +62,14 @@ import java.util.List;
 @AllArgsConstructor(onConstructor_ = @Inject)
 public class AnalysisResource {
     private final AnalysisService analysisService;
+
+    @POST
+    @Path("/preview")
+    @PermitAll
+    public ArnoldResponse<PersonaSelection> preview(@Auth final ArnoldPrincipal user,
+            @Valid @javax.validation.constraints.NotNull final StartAnalysisRequest request) {
+        return ArnoldResponse.ok(analysisService.preview(request, AuthenticatedUser.id(user)));
+    }
 
     @POST
     @PermitAll
