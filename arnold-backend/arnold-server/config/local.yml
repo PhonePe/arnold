@@ -81,7 +81,6 @@ serviceCoreConfiguration:
     enabled: ${COPILOT_ENABLED:-false}
     jobTokenExchangeEnabled: ${COPILOT_ENABLED:-false}
     clientId: ${COPILOT_CLIENT_ID:-}
-    credentialSet: arnold-copilot-v1
     encryptionKey: "${COPILOT_ENCRYPTION_KEY:-}"
   openCodeConfiguration:
     enabled: ${OPENCODE_ENABLED:-true}

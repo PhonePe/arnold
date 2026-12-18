@@ -211,6 +211,20 @@ public class DBModule extends AbstractModule {
         return storageConfiguration.forgeGroupSetOrDefault();
     }
 
+    @Provides
+    @Singleton
+    @AerospikeSets.CopilotCredential
+    public NamespaceSet copilotCredentialSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
+        return storageConfiguration.copilotCredentialSet();
+    }
+
+    @Provides
+    @Singleton
+    @AerospikeSets.CopilotExecutionGrant
+    public NamespaceSet copilotExecutionGrantSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
+        return storageConfiguration.copilotExecutionGrantSet();
+    }
+
     /** Adapts the Aerospike-backed crud-store into the engine's version-CAS {@link StateStore}. */
     @Provides
     @Singleton
