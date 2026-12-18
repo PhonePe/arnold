@@ -251,7 +251,7 @@ export default function PersonasPage() {
   return (
     <div className="mx-auto max-w-[1480px]">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div><Overline>Review marketplace</Overline><h1 className="mt-1 font-display text-[clamp(30px,4vw,42px)] font-bold leading-tight text-fg">Review personas</h1><p className="mt-2 max-w-[72ch] text-[15px] text-muted">Subscribe to specialist reviewers for analyses you start, or pick them for a single run.</p></div>
+        <div><Overline>Review marketplace</Overline><h1 className="mt-1 font-display text-[clamp(30px,4vw,42px)] font-bold leading-tight text-fg">Review personas</h1><p className="mt-2 max-w-[72ch] text-[15px] text-muted">Personas are AI review policies. Subscribe to apply a policy to analyses you start, or select it for just one run.</p></div>
         <Button onClick={() => openEditor()}><Plus className="h-4 w-4" />Create persona</Button>
       </div>
 
@@ -311,7 +311,7 @@ export default function PersonasPage() {
             <div className="lg:col-span-2"><Label htmlFor="persona-guidance">Guidance</Label><textarea id="persona-guidance" className="mt-2 min-h-28 w-full resize-y border border-border-2 bg-surface-2 p-3 text-sm leading-6 text-fg focus:border-accent focus:outline-none" maxLength={2000} value={form.policy.guidance} onChange={(event) => setGuidance(event.target.value)} placeholder="Prioritize backward compatibility, failure visibility, and rollout safety." /></div>
 
             <section className="border border-border lg:col-span-2">
-              <div className="flex items-center justify-between border-b border-border bg-surface-2 px-4 py-3"><div><h3 className="font-display font-bold text-fg">Rules</h3><p className="text-xs text-muted">Concrete requirements the reviewer should enforce.</p></div><Button type="button" variant="secondary" size="xs" disabled={form.policy.rules.length >= 20} onClick={() => addPolicyEntry('rules', { id: '', requirement: '' })}><Plus className="h-3.5 w-3.5" />Add rule</Button></div>
+              <div className="flex items-center justify-between border-b border-border bg-surface-2 px-4 py-3"><div><h3 className="font-display font-bold text-fg">Rules</h3><p className="text-xs text-muted">Concrete requirements the persona should check.</p></div><Button type="button" variant="secondary" size="xs" disabled={form.policy.rules.length >= 20} onClick={() => addPolicyEntry('rules', { id: '', requirement: '' })}><Plus className="h-3.5 w-3.5" />Add rule</Button></div>
               {form.policy.rules.length === 0 ? <p className="p-4 text-sm text-faint">No rules added.</p> : form.policy.rules.map((rule, index) => (
                 <div key={`rule-${index}`} className="grid gap-3 border-b border-border p-4 last:border-b-0 lg:grid-cols-[minmax(180px,0.7fr)_minmax(0,1.6fr)_auto]">
                   <div><Label htmlFor={`rule-id-${index}`}>Rule ID</Label><Input id={`rule-id-${index}`} className="mt-2 font-mono" maxLength={128} pattern={POLICY_ID_PATTERN} title={POLICY_ID_HINT} value={rule.id} onChange={(event) => updatePolicyEntry('rules', index, 'id', event.target.value)} placeholder="payments.money-minor-units" required /><p className="mt-1 text-xs text-faint">{POLICY_ID_HINT}</p></div>

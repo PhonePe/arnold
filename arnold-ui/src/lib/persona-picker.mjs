@@ -1,3 +1,7 @@
+export function previewForTarget(current, previous, targetId) {
+  return current ?? (previous?.targetId === targetId ? previous?.selection : null) ?? null;
+}
+
 export function subscribedPassCounts(selection) {
   const counts = new Map();
   for (const pass of selection?.passes || []) {

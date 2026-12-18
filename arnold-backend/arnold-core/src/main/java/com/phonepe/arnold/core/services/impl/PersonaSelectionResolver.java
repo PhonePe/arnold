@@ -95,7 +95,7 @@ public class PersonaSelectionResolver {
             refs.put(passId, versions);
             passes.add(new Pass(passId, reviewers, versions.size(), limits.getMaxPerPass()));
             if (versions.size() > limits.getMaxPerPass()) violations.add(
-                    "%s has %d reviewers; limit %d.".formatted(passId, versions.size(), limits.getMaxPerPass()));
+                    "%s has %d personas; limit %d.".formatted(passId, versions.size(), limits.getMaxPerPass()));
         });
         final var total = passes.stream().mapToInt(Pass::count).sum();
         if (group && total > limits.getMaxGroupAssignments()) violations.add(

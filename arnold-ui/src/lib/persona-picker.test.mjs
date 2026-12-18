@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { subscribedPassCounts } from './persona-picker.mjs';
+import { previewForTarget, subscribedPassCounts } from './persona-picker.mjs';
+
+test('configure can render before its first preview and never shows another target’s preview', () => {
+  const selection = { passes: [], violations: [] };
+  const previous = { targetId: 'mr1', selection };
+  assert.equal(previewForTarget(undefined, null, 'mr1'), null);
+  assert.equal(previewForTarget(undefined, previous, 'mr2'), null);
+  assert.equal(previewForTarget(undefined, previous, 'mr1'), selection);
+});
 
 test('identifies subscriptions by pass, not by manual picks or number of matching sources', () => {
   const pick = { id: 'api', sources: ['manual'] };
