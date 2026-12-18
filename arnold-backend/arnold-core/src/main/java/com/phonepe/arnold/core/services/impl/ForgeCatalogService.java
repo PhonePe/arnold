@@ -18,7 +18,9 @@ package com.phonepe.arnold.core.services.impl;
 
 import com.livetheoogway.crudstore.core.ConcurrentUpdateException;
 import com.phonepe.arnold.core.exception.ArnoldError;
+import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
+import com.phonepe.arnold.core.model.vcs.ForgeGroup;
 import com.phonepe.arnold.core.model.vcs.ForgeProject;
 import com.phonepe.arnold.core.services.RepositorySyncProvider;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeForgeGroupStore;
@@ -30,7 +32,13 @@ import javax.inject.Provider;
 import javax.inject.Singleton;
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Singleton
@@ -39,6 +47,7 @@ public class ForgeCatalogService {
     private final AerospikeForgeProjectStore projects;
     private final AerospikeForgeGroupStore groups;
     private final Provider<ForgeProjectResolver> resolver;
+    private volatile boolean legacyIndexed;
 
     @Inject
     public ForgeCatalogService(AerospikeForgeProjectStore projects, AerospikeForgeGroupStore groups,
@@ -50,6 +59,103 @@ public class ForgeCatalogService {
 
     public void observe(ChangeRequestRecord change) {
         observe(change, null);
+    }
+
+    public ForgeProject verified(ChangeRequestRecord change, String userId) {
+        observe(change, userId);
+        return verified(ForgeProject.observed(change, userId).id(), userId);
+    }
+
+    public ForgeProject verified(String key, String userId) {
+        for (int attempt = 0; attempt < 8; attempt++) {
+            final var current = projects.getWithVersion(key)
+                    .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
+            final var project = current.value();
+            final long now = System.currentTimeMillis();
+            ForgeProject next = null;
+            if (project.status() == ForgeProject.Status.RESOLVED && project.resolvedAt() > now - DAY) {
+                // A sibling's reconciliation can discover a group transfer before this project is due.
+                try {
+                    final var chain = lineage(project.ownerKey()).stream().map(ForgeGroup::id).toList();
+                    if (chain.equals(project.ancestorKeys())) return project;
+                    next = project.withAncestors(chain);
+                } catch (ArnoldError missingParent) {
+                    if (missingParent.getErrorCode() != ArnoldErrorCode.CATALOG_UNAVAILABLE) throw missingParent;
+                }
+            }
+            try {
+                if (next == null) next = resolve(project, userId, now);
+            } catch (RuntimeException unavailable) {
+                log.warn("Cannot verify catalog project {}", key, unavailable);
+                throw ArnoldError.raise(ArnoldErrorCode.CATALOG_UNAVAILABLE).build();
+            }
+            try {
+                projects.checkAndUpdate(next, current.version());
+                return next;
+            } catch (ConcurrentUpdateException conflict) {
+                // A concurrent observation may already identify a move.
+            }
+        }
+        throw ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build();
+    }
+
+    public List<ForgeGroup> lineage(String first) {
+        final var chain = new ArrayList<ForgeGroup>();
+        final var seen = new HashSet<String>();
+        for (var key = first; key != null;) {
+            if (!seen.add(key)) throw ArnoldError.raise(ArnoldErrorCode.CATALOG_UNAVAILABLE).build();
+            final var group = groups.get(key).filter(ForgeGroup::namespace)
+                    .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.CATALOG_UNAVAILABLE).build());
+            chain.add(group);
+            key = group.parentKey();
+        }
+        return chain;
+    }
+
+    public List<ForgeProject> descendants(String namespace) {
+        if (!legacyIndexed) indexLegacyProjects();
+        if (!namespace.startsWith("gitlab:")) return projects.getByRefId(namespace);
+        // A moved subgroup can have members whose project-side ancestor index still points at its former parent.
+        final var children = groups.list().stream().filter(g -> g.namespace() && g.parentKey() != null)
+                .collect(Collectors.groupingBy(ForgeGroup::parentKey));
+        final var pending = new ArrayDeque<>(List.of(namespace));
+        final var visited = new HashSet<String>();
+        final var found = new LinkedHashMap<String, ForgeProject>();
+        while (!pending.isEmpty()) {
+            final var key = pending.remove();
+            if (!visited.add(key)) throw ArnoldError.raise(ArnoldErrorCode.CATALOG_UNAVAILABLE).build();
+            for (final var project : projects.getByRefId(key)) found.put(project.id(), project);
+            children.getOrDefault(key, List.of()).forEach(child -> pending.add(child.id()));
+        }
+        return List.copyOf(found.values());
+    }
+
+    // Catalogs written before subscriptions had owner links, but no ancestor index.
+    private synchronized void indexLegacyProjects() {
+        if (legacyIndexed) return;
+        for (final var candidate : projects.list()) {
+            if (candidate.ancestorKeys() != null) continue;
+            for (;;) {
+                final var current = projects.getWithVersion(candidate.id());
+                if (current.isEmpty() || current.get().value().ancestorKeys() != null) break;
+                final var project = current.get().value();
+                final var ancestors = lineage(project.ownerKey()).stream().map(ForgeGroup::id).toList();
+                try {
+                    projects.checkAndUpdate(project.withAncestors(ancestors), current.get().version());
+                    break;
+                } catch (ConcurrentUpdateException conflict) {
+                    // Retry against the latest owner.
+                }
+            }
+        }
+        legacyIndexed = true;
+    }
+
+    private ForgeProject resolve(ForgeProject project, String userId, long now) {
+        final var details = resolver.get().resolve(project.provider(), project.externalId(), project.lookupPath(),
+                userId == null ? project.observedUserId() : userId);
+        details.groups().forEach(groups::create);
+        return project.resolved(details, now);
     }
 
     public void observe(ChangeRequestRecord change, String observedUserId) {
@@ -103,10 +209,7 @@ public class ForgeCatalogService {
             ForgeProject next;
             boolean limited = false;
             try {
-                final var details = resolver.get().resolve(project.provider(), project.externalId(), project.lookupPath(),
-                        project.observedUserId());
-                details.groups().forEach(groups::create);
-                next = project.resolved(details, now);
+                next = resolve(project, project.observedUserId(), now);
             } catch (RuntimeException failure) {
                 boolean inaccessible = failure instanceof ForgeProjectResolver.Inaccessible;
                 if (failure instanceof ArnoldError error) {
