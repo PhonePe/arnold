@@ -24,7 +24,12 @@ import java.util.List;
  */
 public record PersonaMetricsResponse(String personaId, long from, long to, long runs, Findings findings,
                                      Acceptance acceptance, Resolution resolution, List<Week> weekly,
-                                     List<Version> versions) {
+                                     List<Version> versions, long manualRuns, long automaticRuns) {
+    public PersonaMetricsResponse(String personaId, long from, long to, long runs, Findings findings,
+                                 Acceptance acceptance, Resolution resolution, List<Week> weekly,
+                                 List<Version> versions) {
+        this(personaId, from, to, runs, findings, acceptance, resolution, weekly, versions, runs, 0);
+    }
 
     public record Findings(long total, long posted, long failed) {
     }

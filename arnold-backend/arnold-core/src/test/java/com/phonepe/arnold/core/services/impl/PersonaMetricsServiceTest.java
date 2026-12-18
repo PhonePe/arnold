@@ -60,6 +60,7 @@ class PersonaMetricsServiceTest {
     void testMetrics_shouldCombineRunsFindingsFeedbackAndResolution() {
         stub(SearchIndexReferences.ANALYSIS_RUNS, "runs", Map.of(
                 "runs", bucket(4, Map.of("versions", terms(Map.of("netra@2", 3L, "netra@1", 1L, "sai@1", 4L)))),
+                "manualRuns", bucket(3, Map.of()), "automaticRuns", bucket(2, Map.of()),
                 "findings", bucket(10, Map.of(
                         "status", terms(Map.of("posted", 8L, "failed", 2L)),
                         "findingVersions", terms(Map.of("2", 7L, "1", 3L)),
@@ -91,6 +92,9 @@ class PersonaMetricsServiceTest {
             assertFalse(week.includeUpper());
         }
         assertEquals(4, response.runs());
+        assertEquals(3, response.manualRuns());
+        assertEquals(2, response.automaticRuns());
+        assertLegacyManualFilter();
         assertEquals(new PersonaMetricsResponse.Findings(10, 8, 2), response.findings());
         assertEquals(new PersonaMetricsResponse.Acceptance(6, 3, 4, 75.0), response.acceptance());
         assertEquals(new PersonaMetricsResponse.Resolution(8, 8, 6, 75.0), response.resolution());
@@ -162,6 +166,17 @@ class PersonaMetricsServiceTest {
 
         assertThrows(IllegalStateException.class,
                 () -> service.summary(MONDAY, MONDAY + ReviewFeedbackMetricsService.DAY_MS));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void assertLegacyManualFilter() {
+        final ArgumentCaptor<List<Aggregator>> aggregators = ArgumentCaptor.forClass(List.class);
+        verify(storageManager).search(eq(SearchIndexReferences.ANALYSIS_RUNS), any(), any(), anyList(),
+                aggregators.capture(), eq(0), eq(0));
+        final var filters = ((FiltersAggregator) aggregators.getValue().get(0)).getFilters();
+        final var legacy = (BoolQuery) ((BoolQuery) filters.get("manualRuns")).getShouldClauses().get(1);
+        assertEquals(List.of(filters.get("runs")), legacy.getFilterClauses());
+        assertEquals(List.of(FieldExistsQuery.builder().field("personaSourceVersion").build()), legacy.getMustNotClauses());
     }
 
     @SuppressWarnings("unchecked")

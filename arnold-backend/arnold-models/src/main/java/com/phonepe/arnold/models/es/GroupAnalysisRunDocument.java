@@ -37,7 +37,15 @@ public record GroupAnalysisRunDocument(
         long createdAt,
         long updatedAt,
         long durationMs,
-        Long totalTokens
+        Long totalTokens,
+        int personaSourceVersion,
+        List<String> manualReviewPersonaIds,
+        List<String> automaticReviewPersonaIds,
+        List<String> combinedReviewPersonaIds,
+        List<MemberSelection> memberSelections
 ) {
     public static final String DOCUMENT_TYPE = "group_analysis_run";
+
+    public record MemberSelection(String mergeRequestId, List<String> manualReviewPersonaIds,
+                                  List<String> automaticReviewPersonaIds) { }
 }

@@ -51,7 +51,10 @@ public record AnalysisRunDocument(
         Long inputTokens,
         Long outputTokens,
         Long totalTokens,
-        Long cacheReadTokens
+        Long cacheReadTokens,
+        int personaSourceVersion,
+        List<String> manualReviewPersonaIds,
+        List<String> automaticReviewPersonaIds
 ) {
     public static final String DOCUMENT_TYPE = "analysis_run";
 }
