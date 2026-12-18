@@ -14,6 +14,17 @@
  * limitations under the License.
  */
 
+import { changeReference } from './setup-guide.mjs';
+
+export function analysisTargetBlocker(members = []) {
+  const unavailable = members.flatMap(({ mergeRequest, reviewState }) => {
+    const state = [mergeRequest.state, reviewState].map(value => value?.toLowerCase())
+      .find(value => value === 'merged' || value === 'closed');
+    return state ? [`${mergeRequest.repositoryPath}${changeReference(mergeRequest)} (${state})`] : [];
+  });
+  return unavailable.length ? `Analysis requires open changes. Choose another target: ${unavailable.join(', ')}.` : '';
+}
+
 export function reviewHref({ provider = 'GITLAB', projectId, iid, runId } = {}) {
   const base = `/review/${encodeURIComponent(provider).toUpperCase()}/${encodeURIComponent(projectId)}/${encodeURIComponent(iid)}`;
   return runId ? `${base}/runs/${encodeURIComponent(runId)}` : base;

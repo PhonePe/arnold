@@ -338,6 +338,20 @@ class GroupAnalysisServiceCoverageTest {
     }
 
     @Test
+    void testPreviewAndStart_shouldRejectGroup_whenOneLiveMemberIsMergedOrClosed() {
+        stubLiveMembers();
+        final var member = changeRequests.resolve(VersionControlProviderType.GITLAB, "url-" + MR_2, "owner");
+        final var request = new StartRequest(null, null, null, null, null);
+        for (final var state : List.of("merged", "closed")) {
+            when(member.state()).thenReturn(state);
+            assertEquals(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED, code(() -> service.preview("owner", GROUP, request)));
+            assertEquals(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED, code(() -> service.start("owner", GROUP, request)));
+        }
+        verify(store, never()).create(any());
+        verify(pipelines, never()).submit(any());
+    }
+
+    @Test
     void testStart_shouldRejectMissingOrTooSmallGroup() {
         final var request = new StartRequest(null, null, null, null, null);
         when(groups.get("none")).thenReturn(Optional.empty());

@@ -36,7 +36,7 @@ import { addMergeRequestReviewer, fetchAnalysis, fetchAnalysisExecutionOptions, 
 import { parseChangeRequestId } from '@/lib/contracts';
 import { matchChangeRequestUrl, providerForUrl, providerLabel } from '@/lib/change-request-url.mjs';
 import { executionBlocker, pickDefaultExecution } from '@/lib/execution-options.mjs';
-import { groupStartHistoryHref, historyRunHref, runPersonaIds } from '@/lib/analysis-navigation.mjs';
+import { analysisTargetBlocker, groupStartHistoryHref, historyRunHref, runPersonaIds } from '@/lib/analysis-navigation.mjs';
 import { previewForTarget, subscribedPassCounts } from '@/lib/persona-picker.mjs';
 import { useUser } from '@/components/layout/AppLayout';
 import { loadRunPage, mergeRunHistory } from '@/lib/run-history.mjs';
@@ -94,20 +94,20 @@ function EarlierRuns({ scope, targetId, onOpen, onReuse, onStartFresh }) {
     {history.runs.length ? (
       <div className="mt-5 border border-border bg-surface-2 p-4">
         <Label className="block">{scope === 'group' ? 'Earlier runs for this group' : 'Earlier runs for this merge request'}</Label>
-        <p className="mt-1 text-xs text-muted">Open an existing run, reuse its settings, or start fresh.</p>
+        <p className="mt-1 text-xs text-muted">{onReuse ? 'Open an existing run, reuse its settings, or start fresh.' : 'Open an existing run to view its results.'}</p>
         <div className="mt-3 max-h-96 divide-y divide-border overflow-y-auto border-y border-border">
           {history.runs.map((run) => (
             <div key={run.runId} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
               <span className="min-w-0"><span className="block truncate text-sm font-semibold capitalize text-fg">{run.runStatus}</span><span className="block truncate font-mono text-[10px] text-muted">{new Date(run.createdAt).toLocaleString()} · {run.runId}</span></span>
               <span className="flex items-center gap-2">
                 <Button size="sm" variant="secondary" onClick={() => onOpen(run.runId)}>Open</Button>
-                <Button size="sm" variant="secondary" onClick={() => onReuse(run)}><RotateCcw className="h-4 w-4" aria-hidden="true" />Reuse settings</Button>
+                {onReuse && <Button size="sm" variant="secondary" onClick={() => onReuse(run)}><RotateCcw className="h-4 w-4" aria-hidden="true" />Reuse settings</Button>}
               </span>
             </div>
           ))}
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" variant="ghost" onClick={onStartFresh}>Start fresh</Button>
+          {onStartFresh && <Button size="sm" variant="ghost" onClick={onStartFresh}>Start fresh</Button>}
           {history.before !== false && !history.error ? (
             <Button size="sm" variant="secondary" disabled={history.loading} onClick={loadOlder}>
               {history.loading ? 'Loading…' : 'Load older runs'}
@@ -140,7 +140,8 @@ function AnalyzeContent() {
   // The backend analyses a group on one forge at a time.
   const unsupportedGroup = scope === 'group' && new Set(group?.members.map((member) => member.mergeRequest.provider)).size > 1;
   const targetId = selectedTarget?.id;
-  const closedState = scope === 'single' && ['closed', 'merged'].includes(mergeRequest?.state?.toLowerCase()) ? mergeRequest.state.toLowerCase() : null;
+  const targetIssue = analysisTargetBlocker(scope === 'group' ? group?.members : mergeRequest ? [{ mergeRequest }] : []);
+  const targetReady = Boolean(selectedTarget && !targetIssue);
   const [runId, setRunId] = useState(initialRunId);
   const [analysis, setAnalysis] = useState(null);
   const [status, setStatus] = useState(initialRunId ? 'polling' : initialMergeRequestId ? 'resolving' : 'idle');
@@ -216,7 +217,7 @@ function AnalyzeContent() {
   const [excludedIds, setExcludedIds] = useState(() => (searchParams.get('excluded') || '').split(',').filter(Boolean));
   const [previewState, setPreviewState] = useState(null);
   const [previewAttempt, setPreviewAttempt] = useState(0);
-  const previewEnabled = !runId && step >= 3 && Boolean(targetId);
+  const previewEnabled = !runId && step >= 3 && targetReady;
   const selectionBody = useMemo(() => ({
     ...(scope === 'single' && { mergeRequestId: targetId, personaIds: [IMPROVE_PERSONA] }),
     reviewPersonaIds: [...selectedPersonaIds], excludedReviewPersonaIds: excludedIds,
@@ -472,7 +473,7 @@ function AnalyzeContent() {
   }
 
   async function start() {
-    if (!executionReady || closedState || unsupportedGroup || !previewReady) return;
+    if (!executionReady || !targetReady || unsupportedGroup || !previewReady) return;
     setStatus('starting');
     setError(null);
     try {
@@ -649,9 +650,9 @@ function AnalyzeContent() {
     !mergeRequest?.reviewerIds.includes(candidate.id));
   const stepOrder = ['target', 'context', 'configure', 'summary'];
   const maxStep = stepOrder.length;
-  const currentStep = Math.min(step, maxStep);
+  const currentStep = targetReady ? Math.min(step, maxStep) : 1;
   const stepKey = stepOrder[currentStep - 1];
-  const stepBlocked = (key) => (key === 'target' && !selectedTarget) || (key === 'configure' && !executionReady);
+  const stepBlocked = (key) => (key === 'target' && !targetReady) || (key === 'configure' && !executionReady);
   const executionMissing = showStepIssues && !executionReady;
   const displayedPreview = previewForTarget(preview, previewState, targetId);
   const manualPickLimit = displayedPreview?.manualPickLimit ?? (displayedPreview ? 3 : null);
@@ -692,7 +693,7 @@ function AnalyzeContent() {
       <ol className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-2 font-mono text-[11px]">
         {stepOrder.map((key, index) => (
           <li key={key} className="flex items-center gap-2">
-            <button type="button" disabled={index + 1 > currentStep && !selectedTarget} onClick={() => goToStep(index + 1)} aria-current={currentStep === index + 1 ? 'step' : undefined} className={`grid h-6 w-6 place-items-center border transition-colors focus-visible:outline focus-visible:outline-accent disabled:cursor-not-allowed ${currentStep === index + 1 ? 'border-fg bg-fg text-surface' : currentStep > index + 1 ? 'border-ok text-ok' : 'border-border text-faint'}`}>{index + 1}</button>
+            <button type="button" disabled={index + 1 > currentStep && !targetReady} onClick={() => goToStep(index + 1)} aria-current={currentStep === index + 1 ? 'step' : undefined} className={`grid h-6 w-6 place-items-center border transition-colors focus-visible:outline focus-visible:outline-accent disabled:cursor-not-allowed ${currentStep === index + 1 ? 'border-fg bg-fg text-surface' : currentStep > index + 1 ? 'border-ok text-ok' : 'border-border text-faint'}`}>{index + 1}</button>
             {index + 1 < maxStep ? <span className="h-px w-5 bg-border" aria-hidden="true" /> : null}
           </li>
         ))}
@@ -733,8 +734,9 @@ function AnalyzeContent() {
               </div>
             ) : null}
             </>}
+            {targetIssue && <p className="mt-3 text-sm text-bad" role="alert">{targetIssue}</p>}
             {targetId ? <EarlierRuns key={`${scope}:${targetId}`} scope={scope} targetId={targetId}
-              onOpen={(id) => router.push(historyRunHref(id))} onReuse={reuseRun} onStartFresh={startFresh} /> : null}
+              onOpen={(id) => router.push(historyRunHref(id))} onReuse={targetReady ? reuseRun : null} onStartFresh={targetReady ? startFresh : null} /> : null}
           </Step> : null}
 
           {stepKey === 'context' ? <Step number="2" icon={FileText} title="Context for the review" description="Attach an RFC or Jira tickets so Improve can validate the implementation against its requirements.">
@@ -885,18 +887,17 @@ function AnalyzeContent() {
               </dl>
               {previewPanel}
               <p className="mt-4 font-mono text-[10px] leading-4 text-muted">{scope === 'group' ? 'All member reviews and the combined review finish before findings are posted to each merge request or pull request.' : `Improve starts immediately and posts progress and suggestions directly on the ${providerName} ${mergeRequest?.provider === 'GITHUB' ? 'pull request' : 'merge request'}.`}</p>
-              {closedState ? <p className="mt-4 text-sm text-bad" role="alert">This change request is {closedState}. Analysis can only start on open change requests.</p> : null}
               {status === 'start-error' ? <ErrorState className="mt-4" title="Could not start analysis" error={startErrorMessage(error)} action={runningRunId(error) ? <a className="mt-3 inline-block text-sm text-accent-ink hover:underline" href={historyRunHref(runningRunId(error))}>View running analysis</a> : null} /> : null}
             </section>
           ) : null}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Button variant="secondary" onClick={() => setStep((value) => Math.max(1, Math.min(value, maxStep) - 1))} disabled={currentStep === 1}><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back</Button>
-            {stepKey !== 'summary' ? <Button onClick={() => goToStep(currentStep + 1)} disabled={currentStep === 1 && !selectedTarget}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button> : (
+            {stepKey !== 'summary' ? <Button onClick={() => goToStep(currentStep + 1)} disabled={!targetReady}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button> : (
               <div className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => router.push('/queue')}>Cancel</Button>
                 {unsupportedGroup ? <p className="font-mono text-xs text-bad">Group analysis needs every member on the same forge. Keep only GitLab merge requests or only GitHub pull requests in this group.</p> : null}
-                <Button size="lg" onClick={start} disabled={!previewReady || !executionReady || !selectedTarget || Boolean(closedState) || unsupportedGroup || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
+                <Button size="lg" onClick={start} disabled={!previewReady || !executionReady || !targetReady || unsupportedGroup || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
               </div>
             )}
           </div>
