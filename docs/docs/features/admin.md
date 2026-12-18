@@ -13,6 +13,13 @@
 - The current sync leader (backend instance) and its lease.
 - Repository sync status, with a manual trigger.
 
+### Shared persona subscriptions
+
+Superadmins can subscribe a project or forge namespace to a published persona. A namespace addition
+applies to descendant projects. The default limit is 12 memberships per scope; an addition that would
+push a known project's inherited shared reviewers over the per-pass limit is rejected. Contributors
+still control the published instructions: edits affect future runs and unpublishing pauses use.
+
 ### Execution models
 
 Approve which Copilot and OpenCode models users can select for analysis and Smart Diff, or disable a harness

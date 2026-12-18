@@ -72,6 +72,17 @@ The generated policy is limited to 8000 characters.
 
 **Discover** lists published personas; **Managed by me** lists those you contribute to, including drafts.
 
+## Subscriptions
+
+Subscribe to a published persona to include it whenever **you start** a review. The change author's
+subscriptions do not apply. Superadmins can also subscribe a project, GitLab namespace (including its
+subgroups), or GitHub organization. Subscribing does not trigger a job.
+
+Subscriptions follow the latest published policy. Contributors can change a shared policy without
+administrator approval or notifications. Unpublishing pauses automatic use; republishing resumes it.
+Existing run snapshots do not change. These are review defaults, not mandatory checks: the initiator
+can skip an automatic persona for one run without affecting anyone else's settings.
+
 ## How persona findings look
 
 On the forge, a persona's comment begins with a visible line such as *🎭 **Netra** review persona*, plus a hidden
