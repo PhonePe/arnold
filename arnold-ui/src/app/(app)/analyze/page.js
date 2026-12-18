@@ -227,7 +227,7 @@ function AnalyzeContent() {
     if (!previewEnabled) return;
     const controller = new AbortController();
     previewPersonas(scope === 'group' ? targetId : null, selectionBody, { signal: controller.signal }).then((selection) => {
-      if (!controller.signal.aborted) setPreviewState({ body: selectionBody, selection });
+      if (!controller.signal.aborted) setPreviewState({ body: selectionBody, targetId, selection });
     }).catch((failure) => {
       if (!controller.signal.aborted) setPreviewState({ body: selectionBody, error: failure });
     });
@@ -497,7 +497,7 @@ function AnalyzeContent() {
     } catch (nextError) {
       const refreshed = nextError.details?.details?.preview;
       if (refreshed) {
-        setPreviewState({ body: selectionBody, selection: refreshed });
+        setPreviewState({ body: selectionBody, targetId, selection: refreshed });
         setError(new Error('The reviewer selection changed. Review the refreshed preview and confirm again.'));
         setStatus('start-error');
         return;
@@ -652,7 +652,8 @@ function AnalyzeContent() {
   const stepKey = stepOrder[currentStep - 1];
   const stepBlocked = (key) => (key === 'target' && !selectedTarget) || (key === 'configure' && !executionReady);
   const executionMissing = showStepIssues && !executionReady;
-  const previewPanel = preview ? <PersonaPasses selection={preview} members={scope === 'group' ? group?.members.map((entry) => entry.mergeRequest) : [mergeRequest]} onToggle={(id) => {
+  const displayedPreview = preview || (previewState?.targetId === targetId && previewState?.selection);
+  const previewPanel = displayedPreview ? <PersonaPasses selection={displayedPreview} updating={!preview} members={scope === 'group' ? group?.members.map((entry) => entry.mergeRequest) : [mergeRequest]} onToggle={(id) => {
     setExcludedIds((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
   }} /> : currentPreview?.error ? <ErrorState title="Could not preview reviewers" error={currentPreview.error}
     onRetry={() => { setPreviewState(null); setPreviewAttempt((n) => n + 1); }} /> : <LoadingState label="Resolving review personas" />;
@@ -770,8 +771,10 @@ function AnalyzeContent() {
 
           {stepKey === 'configure' ? <Step number="3" icon={LockKeyhole} title="Configure the review" description="Pick personas, the AI model, and reviewers. All optional except the model.">
             <div className="grid gap-4">
-              <div className="border border-border bg-surface-2 p-4">
-                <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-fg"><LockKeyhole className="h-4 w-4 text-accent" aria-hidden="true" />Manual review personas</h3>
+              {previewPanel}
+              <details className="border border-border bg-surface-2 p-4">
+                <summary className="cursor-pointer font-display font-semibold text-fg">Add reviewers manually <span className="ml-2 font-mono text-xs text-muted">{selectedPersonaIds.size}/3 selected</span></summary>
+                <p className="my-3 text-sm text-muted">Manual picks apply to every pass. Subscriptions don’t use these slots.</p>
             {reusedRunId ? <p className="mb-3 border border-accent bg-[var(--accent-soft)] p-2.5 font-mono text-[10px] text-accent-ink">Prefilled from run {reusedRunId}</p> : null}
             {!personas && !personaError ? <LoadingState label="Loading review personas" /> : null}
             {personaError ? <ErrorState title="Could not load review personas" error={personaError} /> : null}
@@ -791,12 +794,9 @@ function AnalyzeContent() {
                 const selected = selectedPersonaIds.has(persona.id);
                 const disabled = !selected && selectedPersonaIds.size >= 3;
                 return <button key={persona.id} type="button" disabled={disabled} onClick={() => togglePersona(persona.id)} className={`flex items-start gap-3 border p-3 text-left transition-colors disabled:opacity-40 ${selected ? 'border-accent bg-[var(--accent-soft)]' : 'border-border bg-surface-2 hover:border-accent'}`} aria-pressed={selected}><span className="grid h-9 w-9 shrink-0 place-items-center bg-fg font-display font-bold text-surface">{persona.name[0]}</span><span className="min-w-0 flex-1"><span className="flex items-center gap-2 text-sm font-semibold text-fg">{persona.name}{persona.status === 'DRAFT' ? <Badge variant="warning">Draft</Badge> : null}</span><span className="mt-1 block text-xs leading-5 text-muted">{persona.summary}</span></span>{selected ? <Badge variant="success">Selected</Badge> : null}</button>;
-              })}</div> : <p className="text-sm text-muted">No personas match “{personaQuery.trim()}”.</p>}
-              <p className="mt-3 font-mono text-[10px] text-muted">{selectedPersonaIds.size}/3 manual picks · automatic reviewers do not use these slots. A manual pick applies to every pass, even if skipped automatically.</p>
+              })}</div> : <p className="text-sm text-muted">{personaQuery.trim() ? `No personas match “${personaQuery.trim()}”.` : 'No personas available to add.'}</p>}
             </> : null}
-              </div>
-
-              {previewPanel}
+              </details>
               <div ref={executionPanelRef} className={`border bg-surface-2 p-4 ${executionMissing ? 'border-bad' : 'border-border'}`}>
                 <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-fg"><Cpu className="h-4 w-4 text-accent" aria-hidden="true" />AI execution</h3>
             <div className="flex items-center justify-end">
