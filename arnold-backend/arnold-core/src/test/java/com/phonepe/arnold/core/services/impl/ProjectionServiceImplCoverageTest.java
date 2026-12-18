@@ -45,6 +45,7 @@ import com.phonepe.arnold.models.analysis.TokenUsage;
 import com.phonepe.arnold.models.es.AnalysisRunDocument;
 import com.phonepe.arnold.models.es.CommentDocument;
 import com.phonepe.arnold.models.es.GroupAnalysisRunDocument;
+import com.phonepe.arnold.models.analysis.PersonaSelection;
 import com.phonepe.arnold.models.es.MergeRequestDocument;
 import com.phonepe.arnold.models.es.ReviewEngagementDocument;
 import com.phonepe.arnold.models.es.SmartDiffDocument;
@@ -99,8 +100,9 @@ class ProjectionServiceImplCoverageTest {
 
     private GroupAnalysisRunDocument groupRun(final String status, final List<GroupAnalysisResponse.Finding> findings,
                                               final List<GroupAnalysisResponse.Member> members,
-                                              final Map<String, TokenUsage> usage) {
+                                              final Map<String, TokenUsage> usage, final PersonaSelection selection) {
         final var result = mock(GroupAnalysisResponse.class);
+        when(result.personaSelection()).thenReturn(selection);
         when(result.groupId()).thenReturn("group-1");
         when(result.groupName()).thenReturn("Payments");
         when(result.runStatus()).thenReturn(status);
@@ -133,7 +135,7 @@ class ProjectionServiceImplCoverageTest {
     void testProcessPending_shouldIndexCompletedGroupRun_withFindingCountsDurationAndTokens() {
         final var document = groupRun("completed", List.of(finding("posted"), finding("failed"), finding(null)),
                 List.of(mock(GroupAnalysisResponse.Member.class), mock(GroupAnalysisResponse.Member.class)),
-                Map.of("exec-1", new TokenUsage(100, 20, List.of())));
+                Map.of("exec-1", new TokenUsage(100, 20, List.of())), null);
 
         assertEquals(GroupAnalysisRunDocument.DOCUMENT_TYPE, document.type());
         assertEquals("group-1", document.groupId());
@@ -150,7 +152,7 @@ class ProjectionServiceImplCoverageTest {
 
     @Test
     void testProcessPending_shouldIndexRunningGroupRun_withoutDurationTokensOrFindings() {
-        final var document = groupRun("running", null, null, Map.of());
+        final var document = groupRun("running", null, null, Map.of(), null);
 
         assertEquals(0, document.memberCount());
         assertEquals(0, document.findingCount());
@@ -159,8 +161,23 @@ class ProjectionServiceImplCoverageTest {
     }
 
     @Test
+    void testProjection_shouldKeepMemberOnlySourcesOutOfCombinedCounts() {
+        final var common = new PersonaSelection.Reviewer("security", "Security", 1, List.of("manual", "personal"), false);
+        final var project = new PersonaSelection.Reviewer("api", "API", 2, List.of("project:10"), false);
+        final var skipped = new PersonaSelection.Reviewer("docs", "Docs", 1, List.of("namespace:1"), true);
+        final var selection = new PersonaSelection(List.of("security"), List.of("docs"), "digest", List.of(
+                new PersonaSelection.Pass(MR_ID, List.of(project, common, skipped), 2, 12),
+                new PersonaSelection.Pass("combined", List.of(common), 1, 12)), 3, 60, List.of());
+        final var document = groupRun("completed", List.of(), List.of(), Map.of(), selection);
+        assertEquals(List.of("api", "security"), document.reviewPersonaIds());
+        assertEquals(List.of("security"), document.combinedReviewPersonaIds());
+        assertEquals(List.of(new GroupAnalysisRunDocument.MemberSelection(MR_ID, List.of("security"),
+                List.of("api", "security"))), document.memberSelections());
+    }
+
+    @Test
     void testProcessPending_shouldIndexQueuedGroupRun_withoutDuration() {
-        assertEquals(0, groupRun("queued", List.of(), List.of(), Map.of()).durationMs());
+        assertEquals(0, groupRun("queued", List.of(), List.of(), Map.of(), null).durationMs());
     }
 
     @Test
