@@ -31,8 +31,8 @@ public class AerospikeCopilotExecutionGrantStore extends AerospikeStore<CopilotE
     @Inject
     public AerospikeCopilotExecutionGrantStore(final IAerospikeClient client, final ArnoldCoreConfiguration config,
                                               final ObjectMapper mapper) {
-        super(client, new NamespaceSet(config.getAerospikeStorageConfiguration().oauthStateSet().namespace(),
-                config.getCopilotConfiguration().getCredentialSet() + "-executions"), mapper,
+        super(client, config.getAerospikeStorageConfiguration().copilotExecutionGrantSetOrDefault(
+                config.getCopilotConfiguration().getCredentialSet()), mapper,
                 CopilotExecutionGrant.class, new DefaultErrorHandler<>(), INDEX_DISABLED_STORE_SETTING);
     }
 
