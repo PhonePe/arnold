@@ -115,7 +115,9 @@ class ProjectionServiceImplCoverageTest {
         when(run.id()).thenReturn("group-run-1");
         when(run.invokedBy()).thenReturn("alice");
         when(run.result()).thenReturn(result);
-        when(run.reviewPersonas()).thenReturn(List.of(new GroupAnalysisResponse.Persona("security", "Security", "", 1)));
+        final var common = new GroupAnalysisResponse.Persona("security", "Security", "", 1);
+        when(run.reviewPersonas()).thenReturn(selection == null ? List.of(common)
+                : List.of(common, new GroupAnalysisResponse.Persona("api", "API", "", 2)));
         when(run.usageByExecution()).thenReturn(usage);
         when(groupRuns.get("group-run-1")).thenReturn(Optional.of(run));
         givenEvent(ProjectionQueue.GROUP_ANALYSIS_RUN, "group-run-1", 0);
