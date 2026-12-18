@@ -26,6 +26,10 @@ Attach IntelliJ with a *Remote JVM Debug* configuration on port 5005.
 
 - Use Java 17 constructs (`final var`, records, switch expressions). Keep code concise and reuse existing utilities.
 - Comment only non-obvious logic, written for a first-time reader.
+- Every Aerospike set (Copilot's included) is config-driven: add a field to `AerospikeStorageConfiguration`, an `AerospikeSets` binding and a
+  `DBModule` provider, and inject the `NamespaceSet` into the store. Never hardcode a set name in a store. Optional sets
+  expose an `...OrDefault()` that keeps the legacy name and the namespace of a related set, so existing configs still
+  load. Add the set to `local.yml`.
 - New APIs follow existing resources in `com.phonepe.arnold.core`; their models go in `arnold-models`.
 
 ### Auth

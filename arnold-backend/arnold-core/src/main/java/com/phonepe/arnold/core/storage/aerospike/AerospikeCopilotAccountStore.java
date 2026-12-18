@@ -21,7 +21,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.livetheoogway.crudstore.aerospike.AerospikeStore;
 import com.livetheoogway.crudstore.aerospike.DefaultErrorHandler;
 import com.livetheoogway.crudstore.aerospike.NamespaceSet;
-import com.phonepe.arnold.core.ArnoldCoreConfiguration;
+import com.phonepe.arnold.core.guice.bindings.AerospikeSets;
 import com.phonepe.arnold.core.model.copilot.CopilotAccount;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -29,10 +29,9 @@ import javax.inject.Singleton;
 @Singleton
 public class AerospikeCopilotAccountStore extends AerospikeStore<CopilotAccount> {
     @Inject
-    public AerospikeCopilotAccountStore(final IAerospikeClient client, final ArnoldCoreConfiguration config,
+    public AerospikeCopilotAccountStore(final IAerospikeClient client, final @AerospikeSets.CopilotCredential NamespaceSet set,
                                         final ObjectMapper mapper) {
-        super(client, new NamespaceSet(config.getAerospikeStorageConfiguration().oauthStateSet().namespace(),
-                config.getCopilotConfiguration().getCredentialSet()), mapper, CopilotAccount.class,
+        super(client, set, mapper, CopilotAccount.class,
                 new DefaultErrorHandler<>());
     }
 }

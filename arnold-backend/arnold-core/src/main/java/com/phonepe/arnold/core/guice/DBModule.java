@@ -183,6 +183,48 @@ public class DBModule extends AbstractModule {
         return storageConfiguration.personaSet();
     }
 
+    @Provides
+    @Singleton
+    @AerospikeSets.PersonaSubscription
+    public NamespaceSet personaSubscriptionSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
+        return storageConfiguration.personaSubscriptionSetOrDefault();
+    }
+
+    @Provides
+    @Singleton
+    @AerospikeSets.PersonaSubscriptionAudit
+    public NamespaceSet personaSubscriptionAuditSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
+        return storageConfiguration.personaSubscriptionAuditSetOrDefault();
+    }
+
+    @Provides
+    @Singleton
+    @AerospikeSets.ForgeProject
+    public NamespaceSet forgeProjectSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
+        return storageConfiguration.forgeProjectSetOrDefault();
+    }
+
+    @Provides
+    @Singleton
+    @AerospikeSets.ForgeGroup
+    public NamespaceSet forgeGroupSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
+        return storageConfiguration.forgeGroupSetOrDefault();
+    }
+
+    @Provides
+    @Singleton
+    @AerospikeSets.CopilotCredential
+    public NamespaceSet copilotCredentialSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
+        return storageConfiguration.copilotCredentialSet();
+    }
+
+    @Provides
+    @Singleton
+    @AerospikeSets.CopilotExecutionGrant
+    public NamespaceSet copilotExecutionGrantSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
+        return storageConfiguration.copilotExecutionGrantSet();
+    }
+
     /** Adapts the Aerospike-backed crud-store into the engine's version-CAS {@link StateStore}. */
     @Provides
     @Singleton
