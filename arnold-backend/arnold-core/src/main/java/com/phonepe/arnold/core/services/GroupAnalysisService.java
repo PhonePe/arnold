@@ -338,7 +338,12 @@ public class GroupAnalysisService {
             final var id = stored.id();
             require(stored.provider() == VersionControlProviderType.GITLAB, ArnoldErrorCode.WRONG_INPUT_ERROR);
             final var mr = changeRequests.resolve(stored.provider(), stored.webUrl(), userId);
-            require(id.equals(mr.id()) && "opened".equals(mr.state()), ArnoldErrorCode.CONFLICT_ERROR);
+            require(id.equals(mr.id()), ArnoldErrorCode.CONFLICT_ERROR);
+            if (!"opened".equals(mr.state())) {
+                throw ArnoldError.raise(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED).context(Map.of("reason",
+                        "Group analysis requires open merge requests. %s!%d is %s."
+                                .formatted(mr.repositoryPath(), mr.number(), mr.state()))).build();
+            }
             final var projectId = Long.parseLong(mr.repositoryId());
             final var version = changeRequests.listDiffVersions(stored.provider(), projectId, mr.number(), userId).stream()
                     .filter(item -> Objects.equals(item.headSha(), mr.headSha()))
