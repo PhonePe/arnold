@@ -53,6 +53,43 @@ class ForgeCatalogServiceTest {
     }
 
     @Test
+    void testVerified_shouldRefreshImmediatelyAndFailClosed_whenProjectHasMoved() {
+        final var initial = change(GITHUB, 1);
+        final var org = new ForgeGroup("github:github_org:2", GITHUB, "GITHUB_ORG", "2", "old", "old", null);
+        when(groups.get(org.id())).thenReturn(Optional.of(org));
+        when(resolver.resolve(GITHUB, "17", "old/project", "alice")).thenReturn(
+                new CatalogDetails("old/project", false, org.id(), List.of(org), List.of(), true));
+        assertEquals(List.of(org.id()), service.verified(initial, "alice").ancestorKeys());
+        assertEquals(List.of(org.id()), service.verified(initial, "alice").ancestorKeys());
+        verify(resolver).resolve(GITHUB, "17", "old/project", "alice");
+        final var moved = change(GITHUB, 2, "personal/project");
+        when(resolver.resolve(GITHUB, "17", "personal/project", "alice"))
+                .thenThrow(new ForgeProjectResolver.Inaccessible())
+                .thenReturn(new CatalogDetails("personal/project", false, null, List.of(), List.of(), true));
+        assertEquals(ArnoldErrorCode.CATALOG_UNAVAILABLE,
+                assertThrows(ArnoldError.class, () -> service.verified(moved, "alice")).getErrorCode());
+        assertTrue(service.verified(moved, "alice").ancestorKeys().isEmpty());
+    }
+
+    @Test
+    void testDescendants_shouldFindAndReindexMemberWhenAnotherProjectObservedSubgroupTransfer() {
+        final var original = change(GITLAB, 1);
+        final var old = new ForgeGroup("gitlab:gitlab_group:1", GITLAB, "GITLAB_GROUP", "1", "old", "old", null);
+        final var moved = new ForgeGroup("gitlab:gitlab_group:2", GITLAB, "GITLAB_GROUP", "2", "new", "new", null);
+        final var child = new ForgeGroup("gitlab:gitlab_group:3", GITLAB, "GITLAB_GROUP", "3", "sub", "new/sub", moved.id());
+        final var repo = ForgeProject.observed(original, null).resolved(new CatalogDetails("old/sub/repo", false,
+                child.id(), List.of(child, old), List.of(), true), System.currentTimeMillis());
+        save(repo);
+        when(groups.list()).thenReturn(List.of(old, moved, child));
+        when(groups.get(child.id())).thenReturn(Optional.of(child));
+        when(groups.get(moved.id())).thenReturn(Optional.of(moved));
+        when(projects.getByRefId(child.id())).thenReturn(List.of(repo));
+        assertEquals(List.of(repo), service.descendants(moved.id()));
+        assertEquals(List.of(child.id(), moved.id()), service.verified(repo.id(), null).ancestorKeys());
+        assertEquals(List.of(child.id(), moved.id()), saved.get(repo.id()).ancestorKeys());
+    }
+
+    @Test
     void testObserve_shouldCoalesceByTargetAndPreserveResolvedPath_whenHistoryIsReplayed() {
         service.observe(change(GITLAB, 1));
         service.observe(change(GITLAB, 2));

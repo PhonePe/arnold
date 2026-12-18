@@ -26,14 +26,14 @@ public record ForgeProject(String id, VersionControlProviderType provider, Strin
                            String path, Boolean archived, String ownerKey, List<String> teamKeys,
                            boolean teamsComplete, long observedRevision, long resolvedAt,
                            Status status, long retryAt, int failures, String observedUserId,
-                           String pathHint, long observedAt) implements Id {
+                           String pathHint, long observedAt, List<String> ancestorKeys) implements Id {
     public enum Status { PENDING, RESOLVED, INACCESSIBLE }
 
     public static ForgeProject observed(ChangeRequestRecord change, String userId) {
         final var id = change.provider().name().toLowerCase(Locale.ROOT) + ":" + change.repositoryId();
         return new ForgeProject(id, change.provider(), change.repositoryId(), change.repositoryPath(),
                 null, null, List.of(), false, change.providerUpdatedAt(), 0, Status.PENDING, 0, 0, userId,
-                null, change.lastSyncedAt());
+                null, change.lastSyncedAt(), List.of());
     }
 
     public String lookupPath() {
@@ -57,7 +57,7 @@ public record ForgeProject(String id, VersionControlProviderType provider, Strin
                 archived, ownerKey, teamKeys, teamsComplete,
                 Math.max(observedRevision, change.providerUpdatedAt()), resolvedAt, nextStatus,
                 retryNow ? 0 : retryAt, retryNow ? 0 : failures, newCredential ? userId : observedUserId,
-                moved ? change.repositoryPath() : pathHint, newer ? change.lastSyncedAt() : observedAt);
+                moved ? change.repositoryPath() : pathHint, newer ? change.lastSyncedAt() : observedAt, ancestorKeys);
     }
 
     public ForgeProject resolved(CatalogDetails details, long now) {
@@ -65,12 +65,17 @@ public record ForgeProject(String id, VersionControlProviderType provider, Strin
                 ? details.teamKeys() : Stream.concat(teamKeys.stream(), details.teamKeys().stream()).distinct().toList();
         return new ForgeProject(id, provider, externalId, details.path(), details.archived(), details.ownerKey(),
                 teams, details.teamsComplete(), observedRevision, now, Status.RESOLVED, 0, 0, observedUserId,
-                null, observedAt);
+                null, observedAt, details.groups().stream().filter(ForgeGroup::namespace).map(ForgeGroup::id).toList());
     }
 
     public ForgeProject retry(boolean inaccessible, long when) {
         return new ForgeProject(id, provider, externalId, path, archived, ownerKey, teamKeys, false, observedRevision,
                 resolvedAt, inaccessible ? Status.INACCESSIBLE : Status.PENDING, when, Math.min(20, failures + 1),
-                observedUserId, pathHint, observedAt);
+                observedUserId, pathHint, observedAt, ancestorKeys);
+    }
+
+    public ForgeProject withAncestors(List<String> ancestors) {
+        return new ForgeProject(id, provider, externalId, path, archived, ownerKey, teamKeys, teamsComplete,
+                observedRevision, resolvedAt, status, retryAt, failures, observedUserId, pathHint, observedAt, ancestors);
     }
 }

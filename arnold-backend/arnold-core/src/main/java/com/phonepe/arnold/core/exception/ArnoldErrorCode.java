@@ -48,6 +48,7 @@ public enum ArnoldErrorCode {
             Response.Status.CONFLICT),
     ANALYSIS_NOT_ALLOWED(3005, Messages.REASON, Response.Status.CONFLICT),
     INVALID_EXECUTION_SELECTION(3006, Messages.REASON, Response.Status.BAD_REQUEST),
+    SUBSCRIPTION_LIMIT(3010, "Subscription would exceed the persona limit", Response.Status.CONFLICT),
 
     /* 4xxx for client errors */
     CLIENT_FAILURE(4000, "Failed to call client", Response.Status.INTERNAL_SERVER_ERROR),
@@ -55,6 +56,8 @@ public enum ArnoldErrorCode {
     ANALYTICS_DISABLED(4002, "Analytics storage (Elasticsearch) is not enabled", Response.Status.SERVICE_UNAVAILABLE),
     ANALYSIS_DISPATCH_FAILED(4003, "Could not start the analysis runner job. Try again or contact your administrator.",
             Response.Status.BAD_GATEWAY),
+    CATALOG_UNAVAILABLE(4010, "Could not verify repository ancestry. Retry shortly or reconnect the forge.",
+            Response.Status.SERVICE_UNAVAILABLE),
 
     /* 5xxx for start-up errors */
     INIT_ERROR(5000, "Unable to initialize", Response.Status.INTERNAL_SERVER_ERROR),
