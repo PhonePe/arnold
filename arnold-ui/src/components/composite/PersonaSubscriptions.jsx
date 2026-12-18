@@ -67,7 +67,7 @@ function MembershipEditor({ target, personas, state }) {
   const affected = error?.details?.details?.affected;
   return <>
     {error ? <ErrorState title={ids ? 'Subscription not changed' : 'Could not load subscriptions'} error={error}
-      action={affected ? <ul>{Object.entries(affected).map(([path, count]) => <li key={path}>{path}: {count} reviewers (limit {error.details.details.limit})</li>)}</ul> : null}
+      action={affected ? <ul>{Object.entries(affected).map(([path, count]) => <li key={path}>{path}: {count} personas (limit {error.details.details.limit})</li>)}</ul> : null}
       onRetry={!ids ? retry : null} /> : null}
     {!ids && !error ? <LoadingState label="Loading subscriptions" /> : null}
     {ids ? <>
@@ -75,7 +75,7 @@ function MembershipEditor({ target, personas, state }) {
       <h3 className="flex items-center justify-between border-b border-border px-4 py-3 font-display font-semibold">
         Included by default <Badge>{included.length}</Badge>
       </h3>
-      {!included.length ? <p className="p-4 text-sm text-muted">{target ? 'No default reviewers for this scope.' : 'No personal defaults yet.'} {candidates.length ? 'Subscribe below to include a reviewer automatically.' : ''}</p> : null}
+      {!included.length ? <p className="p-4 text-sm text-muted">{target ? 'No default personas for this scope.' : 'No personal defaults yet.'} {candidates.length ? 'Subscribe below to include a persona automatically.' : ''}</p> : null}
       <ul className="divide-y divide-border">{included.map((id) => {
         const persona = personas.find((item) => item.id === id);
         return <li key={id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
@@ -85,8 +85,8 @@ function MembershipEditor({ target, personas, state }) {
           {ids.includes(id) ? <Button variant="ghost" size="sm" disabled={!!busy} aria-label={`Unsubscribe from ${persona?.name || id}`} onClick={() => change(id, false, persona?.name)}>{busy === id ? 'Saving…' : 'Unsubscribe'}</Button> : <Badge>Inherited</Badge>}
         </li>;
       })}</ul></div>
-      <div className="space-y-2"><h3 className="font-display font-semibold">Add a reviewer</h3>
-        {candidates.length || query ? <Input aria-label="Find a reviewer" placeholder="Find a persona by name or focus" value={query} onChange={e => setQuery(e.target.value)} /> : null}
+      <div className="space-y-2"><h3 className="font-display font-semibold">Add a persona</h3>
+        {candidates.length || query ? <Input aria-label="Find a persona" placeholder="Find a persona by name or focus" value={query} onChange={e => setQuery(e.target.value)} /> : null}
         {matches.length ? <ul className="divide-y divide-border border border-border">{matches.map(p =>
           <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0 flex-1"><strong className="text-sm">{p.name}</strong><p className="text-xs leading-5 text-muted">{p.summary}</p></div>
@@ -119,7 +119,7 @@ export function PersonaSubscriptions({ shared = false, personas, personalState, 
   const choices = shared ? catalog?.personas : personas;
   return <section className={`space-y-4 border border-border bg-surface p-5 ${className}`} {...props}>
     <h2 className="font-display text-lg font-bold">{shared ? 'Shared persona subscriptions' : 'My persona subscriptions'}</h2>
-    <p className="max-w-prose text-sm text-muted">{shared ? 'Choose where reviewers apply. Namespace subscriptions also apply to projects underneath them.' : 'These personas join reviews you start. You can skip them for a single run without unsubscribing.'}</p>
+    <p className="max-w-prose text-sm text-muted">{shared ? 'Choose where personas apply. Namespace subscriptions also apply to projects underneath them.' : 'These personas join reviews you start. You can skip them for a single run without unsubscribing.'}</p>
     {shared ? <details className="text-sm text-muted"><summary className="cursor-pointer text-fg">Who controls these policies?</summary><p className="mt-2 max-w-prose">{contributorNotice}</p></details> : null}
     {error ? <ErrorState title="Could not load subscription options" error={error} onRetry={() => { setError(null); setReload(reload + 1); }} /> : null}
     {!choices && !error ? <LoadingState label="Loading subscription options" /> : null}

@@ -37,7 +37,7 @@ import { parseChangeRequestId } from '@/lib/contracts';
 import { matchChangeRequestUrl, providerForUrl, providerLabel } from '@/lib/change-request-url.mjs';
 import { executionBlocker, pickDefaultExecution } from '@/lib/execution-options.mjs';
 import { groupStartHistoryHref, historyRunHref, runPersonaIds } from '@/lib/analysis-navigation.mjs';
-import { subscribedPassCounts } from '@/lib/persona-picker.mjs';
+import { previewForTarget, subscribedPassCounts } from '@/lib/persona-picker.mjs';
 import { useUser } from '@/components/layout/AppLayout';
 import { loadRunPage, mergeRunHistory } from '@/lib/run-history.mjs';
 import { changeReference } from '@/lib/setup-guide.mjs';
@@ -501,7 +501,7 @@ function AnalyzeContent() {
       const refreshed = nextError.details?.details?.preview;
       if (refreshed) {
         setPreviewState({ body: selectionBody, targetId, selection: refreshed });
-        setError(new Error('The reviewer selection changed. Review the refreshed preview and confirm again.'));
+        setError(new Error('The persona selection changed. Review the refreshed preview and confirm again.'));
         setStatus('start-error');
         return;
       }
@@ -655,12 +655,12 @@ function AnalyzeContent() {
   const stepKey = stepOrder[currentStep - 1];
   const stepBlocked = (key) => (key === 'target' && !selectedTarget) || (key === 'configure' && !executionReady);
   const executionMissing = showStepIssues && !executionReady;
-  const displayedPreview = preview || (previewState?.targetId === targetId && previewState?.selection);
+  const displayedPreview = previewForTarget(preview, previewState, targetId);
   const subscribedPasses = subscribedPassCounts(displayedPreview);
   function toggleSubscription(id) {
     setExcludedIds((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
   }
-  const previewStatus = currentPreview?.error ? <ErrorState title="Could not preview reviewers" error={currentPreview.error}
+  const previewStatus = currentPreview?.error ? <ErrorState title="Could not preview personas" error={currentPreview.error}
     onRetry={() => { setPreviewState(null); setPreviewAttempt((n) => n + 1); }} /> : <LoadingState label="Resolving review personas" />;
   const previewPanel = displayedPreview ? <PersonaPasses selection={displayedPreview} updating={!preview} members={scope === 'group' ? group?.members.map((entry) => entry.mergeRequest) : [mergeRequest]} onToggle={toggleSubscription} /> : previewStatus;
 
@@ -775,7 +775,7 @@ function AnalyzeContent() {
             <textarea id="review-context" className="mt-2 min-h-24 w-full resize-y border border-border-2 bg-surface-2 p-3 text-sm text-fg focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-[var(--accent-soft)] disabled:opacity-50" value={reviewContext} onChange={(event) => setReviewContext(event.target.value)} placeholder="Describe requirements, risk areas, or anything Improve should pay special attention to." disabled={!selectedTarget} maxLength={4000} />
           </Step> : null}
 
-          {stepKey === 'configure' ? <Step number="3" icon={LockKeyhole} title="Configure the review" description="Pick personas, the AI model, and reviewers. All optional except the model.">
+          {stepKey === 'configure' ? <Step number="3" icon={LockKeyhole} title="Configure the review" description="Choose the AI model and optional personas. For a single change, you can also assign people to review it.">
             <div className="grid gap-4">
               <section className="border border-border bg-surface-2 p-4">
                 <h3 className="flex items-center gap-2 font-display font-bold text-fg"><LockKeyhole className="h-4 w-4 text-accent" aria-hidden="true" />Review personas</h3>
