@@ -38,7 +38,8 @@ class AerospikeSubscriptionIndexTest {
         when(client.createIndex(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(mock(IndexTask.class));
         final var mapper = new ObjectMapper();
         final var set = new NamespaceSet("test", "scope");
-        final var subscriptions = new AerospikePersonaSubscriptionStore(client, set, mapper);
+        final var subscriptions = new AerospikePersonaSubscriptionStore(client, new NamespaceSet("test", "arnold-persona-subscription-v1"),
+                new NamespaceSet("test", "arnold-persona-sub-audit-v1"), mapper);
         final var projects = new AerospikeForgeProjectStore(client, set, mapper);
         final var legacy = mapper.readValue("""
                 {"id":"github:3","provider":"GITHUB","ownerKey":"github:github_org:2","status":"RESOLVED"}

@@ -32,11 +32,15 @@ import java.util.List;
 
 @Singleton
 public class AerospikePersonaSubscriptionStore extends PolicyScopeStore<PersonaSubscription> {
+    private final NamespaceSet auditSet;
+
     @Inject
-    public AerospikePersonaSubscriptionStore(IAerospikeClient client, @AerospikeSets.Persona NamespaceSet set,
+    public AerospikePersonaSubscriptionStore(IAerospikeClient client, @AerospikeSets.PersonaSubscription NamespaceSet set,
+                                             @AerospikeSets.PersonaSubscriptionAudit NamespaceSet auditSet,
                                              ObjectMapper mapper) {
-        super(client, new NamespaceSet(set.namespace(), "arnold-persona-subscription-v1"), mapper,
+        super(client, set, mapper,
                 PersonaSubscription.class, true);
+        this.auditSet = auditSet;
         createPolicy.recordExistsAction = RecordExistsAction.CREATE_ONLY;
     }
 
@@ -48,7 +52,7 @@ public class AerospikePersonaSubscriptionStore extends PolicyScopeStore<PersonaS
     public void archiveEdit(PersonaSubscription edit) {
         final var policy = new WritePolicy(client.getWritePolicyDefault());
         policy.expiration = -1;
-        final var key = new Key(namespaceSet.namespace(), "arnold-persona-sub-audit-v1", edit.id() + ":" + edit.version());
+        final var key = new Key(auditSet.namespace(), auditSet.set(), edit.id() + ":" + edit.version());
         client.put(policy, key, new Bin("scope", edit.id()), new Bin("version", edit.version()),
                 new Bin("actor", edit.updatedBy()), new Bin("time", edit.updatedAt()),
                 new Bin("persona", edit.changedPersona()), new Bin("action", edit.added() ? "add" : "remove"));
