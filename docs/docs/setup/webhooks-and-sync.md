@@ -34,7 +34,7 @@ controls**.
 Connecting or reconnecting GitHub starts a one-time import using the user's GitHub App token. Arnold searches
 for authored, assigned, review-requested and previously reviewed PRs. Each search reads up to 100 open PRs and
 100 recently updated closed or merged PRs, newest first. Only target repositories covered by the App installation
-are imported. Signing into Arnold alone does not start the import.
+are imported. A rate-limited import retries up to twice with backoff. Signing into Arnold alone does not start the import.
 
 GitLab's recurring per-user sync uses the user's own forge connection. Both imports use `historyWindowMs`:
 
@@ -58,9 +58,13 @@ sync state for each forge.
 ## Project and group discovery
 
 An imported MR or PR identifies its target project by forge and numeric repository ID. Changes against the same
-project share one catalog record. A background worker looks up the current GitLab namespace and ancestors, or
+project share one catalog record. The MR write records pending catalog work in the same Aerospike record; MR
+onboarding does not wait for a catalog write or a forge lookup. A background worker retries unacknowledged
+observations after a failure or restart. It looks up the current GitLab namespace and ancestors, or
 the GitHub owning organization and visible repository teams. A personal project has no owning group. If access
-is missing, the project remains in the catalog with incomplete metadata. Catalog records do not grant access.
+is missing, the project remains in the catalog with incomplete metadata. After a rename or transfer, a newer
+MR observation supplies a lookup path; the last confirmed path and ownership remain until the forge verifies
+the same numeric repository ID. Catalog records do not grant access.
 
 After **all backend replicas** have been upgraded, set `ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED=true` to include
 projects referenced by previously stored changes, including closed and merged ones. The backfill scans Arnold's

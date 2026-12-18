@@ -90,6 +90,36 @@ class ForgeCatalogServiceTest {
     }
 
     @Test
+    void testObserve_shouldVerifyNewPathAndKeepIdentity_whenGithubRepositoryMoves() {
+        final var initial = change(GITHUB, 1);
+        service.observe(initial);
+        when(resolver.resolve(GITHUB, "17", "old/project", null)).thenReturn(
+                new CatalogDetails("old/project", false, "old-org", List.of(), List.of("old-team"), true));
+        service.enrichPending();
+        final var key = "github:17";
+        final var moved = change(GITHUB, 2, "new/project");
+        service.observe(moved);
+        service.observe(initial);
+        assertEquals("old/project", saved.get(key).path());
+        assertEquals("old-org", saved.get(key).ownerKey());
+        assertEquals(ForgeProject.Status.PENDING, saved.get(key).status());
+        when(resolver.resolve(GITHUB, "17", "new/project", null)).thenThrow(new ForgeProjectResolver.Inaccessible());
+        service.enrichPending();
+        assertEquals(ForgeProject.Status.INACCESSIBLE, saved.get(key).status());
+        assertEquals("old/project", saved.get(key).path());
+
+        service.observe(change(GITHUB, 3, "final/project"));
+        when(resolver.resolve(GITHUB, "17", "final/project", null)).thenReturn(
+                new CatalogDetails("final/project", false, "final-org", List.of(), List.of(), false));
+        service.enrichPending();
+        assertEquals(1, saved.size());
+        assertEquals("final/project", saved.get(key).path());
+        assertEquals("final-org", saved.get(key).ownerKey());
+        assertTrue(saved.get(key).teamKeys().isEmpty());
+        assertEquals(ForgeProject.Status.RESOLVED, saved.get(key).status());
+    }
+
+    @Test
     void testResolved_shouldKeepPreviouslySeenTeams_whenRefreshHasLimitedVisibility() {
         final var seed = ForgeProject.observed(change(GITHUB, 1), null);
         final var known = seed.resolved(new CatalogDetails("org/repo", false, "org", List.of(),
@@ -103,8 +133,12 @@ class ForgeCatalogServiceTest {
     }
 
     private static ChangeRequestRecord change(VersionControlProviderType provider, int number) {
+        return change(provider, number, "old/project");
+    }
+
+    private static ChangeRequestRecord change(VersionControlProviderType provider, int number, String path) {
         return new ChangeRequestRecord(ChangeRequestRecord.key(provider, "17", number), provider, "17", "77",
-                number, "old/project", "title", "", "", "branch", "main", "sha", "merged", "", false, 1L,
+                number, path, "title", "", "", "branch", "main", "sha", "merged", "", false, 1L,
                 List.of(), List.of(), List.of(), number, 100);
     }
 }

@@ -44,8 +44,10 @@ import org.mockito.ArgumentCaptor;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Executors;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
@@ -66,6 +68,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -194,6 +198,26 @@ class GitHubClientTest {
         verify(importer).reconcileQueues(Set.of());
         verify(integration).client();
         verifyNoMoreInteractions(importer, integration);
+    }
+
+    @Test
+    void testOnboarding_shouldRetryBoundedTimes_whenImportIsRateLimited() throws Exception {
+        final var integration = mock(GitHubIntegration.class);
+        when(integration.withUserToken(eq("u"), any())).thenThrow(ArnoldError.raise(ArnoldErrorCode.CLIENT_FAILURE)
+                .context(Map.of("httpStatus", 403, "rateLimited", true)).build());
+        final var executor = Executors.newSingleThreadExecutor();
+        try {
+            final var service = new GitHubOnboardingService(integration, mock(RepositoryChangeRequestImporter.class),
+                    new ArnoldCoreConfiguration(), executor);
+            service.retryDelayMs = 1;
+            service.schedule("u");
+
+            verify(integration, timeout(5_000).times(3)).withUserToken(eq("u"), any());
+            Thread.sleep(100);
+            verify(integration, times(3)).withUserToken(eq("u"), any());
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test

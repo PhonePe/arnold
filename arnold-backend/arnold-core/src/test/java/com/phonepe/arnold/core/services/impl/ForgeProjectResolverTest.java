@@ -121,6 +121,14 @@ class ForgeProjectResolverTest {
     }
 
     @Test
+    void testResolve_shouldRejectDifferentRepositoryId_whenResolvingPathHint() {
+        when(github.installationToken("new/repo", 17)).thenReturn("authorized");
+        ok("/repositories/17", """
+                {"id":18,"full_name":"new/repo","owner":{"type":"User"}}""");
+        assertThrows(IllegalStateException.class, () -> resolver.resolve(GITHUB, "17", "new/repo"));
+    }
+
+    @Test
     void testResolve_shouldDistinguishPersonalFromInaccessible_withoutGlobalListings() {
         ok("/repositories/17", """
                 {"id":17,"full_name":"alice/repo","owner":{"id":1,"login":"alice","type":"User"}}""");

@@ -52,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyLong;
+import static org.mockito.Mockito.anyInt;
 import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.argThat;
 import static org.mockito.Mockito.doAnswer;
@@ -129,10 +130,11 @@ class ManagedForgeCatalogWorkerTest {
         verifyNoInteractions(control);
         disabled.enrich();
         verify(catalog).enrichPending();
+        verify(changes).processCatalogPending(eq(100), any());
 
         when(election.acquireOrRenew(eq(BACKFILL), anyString(), anyLong())).thenReturn(follower);
         worker(true, changes).backfill();
-        verifyNoInteractions(changes);
+        verify(changes, never()).scanPartitions(anyInt(), anyInt(), any());
     }
 
     private ManagedForgeCatalogWorker worker(final boolean enabled, final AerospikeChangeRequestStore changes) {
