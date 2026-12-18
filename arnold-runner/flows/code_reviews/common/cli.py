@@ -31,8 +31,8 @@ _PERSONA_REQUIRED_FIELDS = {"id", "name", "instructions", "version"}
 
 
 def _validate_review_personas(personas, source):
-    if not isinstance(personas, list) or len(personas) > 3:
-        raise ValueError(f"{source} must contain at most three personas")
+    if not isinstance(personas, list):
+        raise ValueError(f"{source} must contain a list of personas")
     if any(not isinstance(persona, dict) or not _PERSONA_REQUIRED_FIELDS.issubset(persona) for persona in personas):
         raise ValueError(f"{source} contains an invalid persona")
     return personas

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import subprocess
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -107,6 +108,39 @@ def test_single_job_claims_specific_job(monkeypatch):
     assert worker.single_job(9) == 0
     assert client.claims[0][1] == 9
     assert client.completed == [(9, True, None)]
+
+
+@pytest.mark.parametrize("claimed", [False, True], ids=["gitlab-trigger", "github-claim"])
+def test_ci_job_fetches_large_effective_selection(monkeypatch, claimed):
+    from flows.code_reviews.common.cli import _review_personas_from_env
+
+    policies = [dict(id=f"p{i}", name=f"Policy {i}", version=2, instructions="x" * 8000) for i in range(6)]
+    refs = ",".join(f"{p['id']}@2" for p in policies)
+    variables = dict(WORKFLOW="improve", MR_LINK="https://scm/team/a/-/merge_requests/1",
+                     ARNOLD_RUN_ID="r1", REVIEW_PERSONA_REFS=refs)
+    client = FakeClient({"number": 7, "variables": variables})
+    monkeypatch.setattr(worker, "ArnoldRunnerClient", lambda: client)
+    monkeypatch.setenv("ARNOLD_URL", "https://arnold.test")
+    monkeypatch.setenv("ARNOLD_RUNNER_API_KEY", "test-token")
+    if not claimed:
+        for name, value in variables.items():
+            monkeypatch.setenv(name, value)
+    response = Mock()
+    response.json.return_value = {"success": True, "response": policies}
+    fetch = Mock(return_value=response)
+    monkeypatch.setattr("requests.get", fetch)
+
+    def run_review(argv, env, **_):
+        assert "REVIEW_PERSONAS_JSON" not in env
+        with patch.dict("os.environ", env, clear=True):
+            assert _review_personas_from_env() == policies
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(jobs.subprocess, "run", run_review)
+    assert worker.single_job(7 if claimed else None) == 0
+    assert fetch.call_args.kwargs["params"] == {"refs": refs}
+    if claimed:
+        assert client.completed == [(7, True, None)]
 
 
 def test_single_job_from_environment_ignores_runner_secrets(monkeypatch):

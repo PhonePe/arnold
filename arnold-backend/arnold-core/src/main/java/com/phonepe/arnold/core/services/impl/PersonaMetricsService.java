@@ -36,6 +36,7 @@ import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.models.es.AnalysisFindingDocument;
 import com.phonepe.arnold.models.es.AnalysisRunDocument;
+import com.phonepe.arnold.models.es.GroupAnalysisRunDocument;
 import com.phonepe.arnold.models.es.CommentDocument;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument;
 import com.phonepe.arnold.models.persona.PersonaMetricsResponse;
@@ -98,8 +99,14 @@ public class PersonaMetricsService {
         final var weeks = weekStarts(range[0], range[1]);
 
         final var runFilters = new LinkedHashMap<String, Query>();
-        runFilters.put(RUNS, BoolQuery.builder().filterClauses(List.of(term(TYPE_FIELD, AnalysisRunDocument.DOCUMENT_TYPE),
-                term("reviewPersonaIds.keyword", personaId))).build());
+        final var selected = BoolQuery.builder().filterClauses(List.of(reviewRuns(),
+                term("reviewPersonaIds.keyword", personaId))).build();
+        runFilters.put(RUNS, selected);
+        final var manual = term("manualReviewPersonaIds.keyword", personaId);
+        final var legacy = BoolQuery.builder().filterClauses(List.of(selected))
+                .mustNot(FieldExistsQuery.builder().field("personaSourceVersion").build()).build();
+        runFilters.put("manualRuns", BoolQuery.builder().shouldClauses(List.of(manual, legacy)).minimumMatch("1").build());
+        runFilters.put("automaticRuns", term("automaticReviewPersonaIds.keyword", personaId));
         runFilters.put(FINDINGS, BoolQuery.builder().filterClauses(List.of(
                 term(TYPE_FIELD, AnalysisFindingDocument.DOCUMENT_TYPE), term(PERSONA_ID_FIELD, personaId))).build());
         final var runs = buckets(search(SearchIndexReferences.ANALYSIS_RUNS,
@@ -145,7 +152,8 @@ public class PersonaMetricsService {
                 new PersonaMetricsResponse.Resolution(count(comments), count(resolvable), count(resolved),
                         rate(count(resolved), count(resolvable))),
                 weekly(weeks, sub(findingsBucket, WEEKS), sub(feedback, WEEKS)),
-                versions(personaId, runs.get(RUNS), findingsBucket, feedback));
+                versions(personaId, runs.get(RUNS), findingsBucket, feedback),
+                count(runs.get("manualRuns")), count(runs.get("automaticRuns")));
     }
 
     public PersonaMetricsSummaryResponse summary(final Long from, final Long to) {
@@ -154,7 +162,7 @@ public class PersonaMetricsService {
                 .filters(Map.of(POSTED, term("publicationStatus.keyword", POSTED))).build();
         final var hasPersona = FieldExistsQuery.builder().field("personaId").build();
         final var runFilters = new LinkedHashMap<String, Query>();
-        runFilters.put(RUNS, term(TYPE_FIELD, AnalysisRunDocument.DOCUMENT_TYPE));
+        runFilters.put(RUNS, reviewRuns());
         runFilters.put(FINDINGS, term(TYPE_FIELD, AnalysisFindingDocument.DOCUMENT_TYPE));
         final var runs = buckets(search(SearchIndexReferences.ANALYSIS_RUNS,
                 range(CREATED_AT, range), new TypeReference<AnalysisRunDocument>() { }, List.of(),
@@ -188,6 +196,11 @@ public class PersonaMetricsService {
         final var generalFindings = only(sub(runs.get(FINDINGS), GENERAL), GENERAL);
         final var general = entry(null, count(runs.get(RUNS)), generalFindings, feedback.get(GENERAL));
         return new PersonaMetricsSummaryResponse(range[0], range[1], personas, general);
+    }
+
+    private static Query reviewRuns() {
+        return BoolQuery.builder().shouldClauses(List.of(term(TYPE_FIELD, AnalysisRunDocument.DOCUMENT_TYPE),
+                term(TYPE_FIELD, GroupAnalysisRunDocument.DOCUMENT_TYPE))).minimumMatch("1").build();
     }
 
     private static PersonaMetricsSummaryResponse.Entry entry(final String personaId, final long runs,

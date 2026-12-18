@@ -21,6 +21,10 @@ import java.util.Locale;
 
 public record ForgeGroup(String id, VersionControlProviderType provider, String kind, String externalId,
                          String name, String path, String parentKey) implements Id {
+    public boolean namespace() {
+        return "GITLAB_GROUP".equals(kind) || "GITHUB_ORG".equals(kind);
+    }
+
     public static String key(VersionControlProviderType provider, String kind, String externalId) {
         return provider.name().toLowerCase(Locale.ROOT) + ":" + kind.toLowerCase(Locale.ROOT) + ":" + externalId;
     }

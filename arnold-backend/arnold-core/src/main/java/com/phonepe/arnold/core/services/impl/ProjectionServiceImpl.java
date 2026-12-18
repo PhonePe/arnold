@@ -42,6 +42,7 @@ import com.phonepe.arnold.models.es.FlowJobModelUsageDocument;
 import com.phonepe.arnold.models.es.FlowJobUsageDocument;
 import com.phonepe.arnold.models.es.MergeRequestDocument;
 import com.phonepe.arnold.models.analysis.GroupAnalysisResponse;
+import com.phonepe.arnold.models.analysis.PersonaSelection;
 import com.phonepe.arnold.models.es.GroupAnalysisRunDocument;
 import com.phonepe.arnold.models.es.ReviewEngagementDocument;
 import com.phonepe.arnold.models.es.SmartDiffDocument;
@@ -173,11 +174,12 @@ public class ProjectionServiceImpl implements ProjectionService {
         final var findings = results.values().stream().flatMap(result -> result.findings().stream()).toList();
         final var terminal = !"running".equals(run.status());
         final var usage = TokenUsage.merge(results.values().stream().map(PersonaReviewResult::usage).toList());
+        final var effective = run.reviewPersonas().stream().map(ReviewPersonaSnapshot::id).toList();
         esStorageManager.save(SearchIndexReferences.ANALYSIS_RUNS, id, new AnalysisRunDocument(run.id(),
                 AnalysisRunDocument.DOCUMENT_TYPE, run.mergeRequestId(), mr.provider(), mr.repositoryId(), mr.number(),
                 run.status(), terminal ? outcome(run, succeeded) : null, run.invokedBy(), run.personaIds(),
                 run.reviewPersonas().stream().map(persona -> persona.id() + "@" + persona.version()).toList(),
-                run.reviewPersonas().stream().map(ReviewPersonaSnapshot::id).toList(),
+                effective,
                 run.personaIds().size(), succeeded, failed, findings.size(),
                 (int) findings.stream().filter(finding -> "posted".equals(finding.publicationStatus())).count(),
                 (int) findings.stream().filter(finding -> FAILED.equals(finding.publicationStatus())).count(),
@@ -187,7 +189,8 @@ public class ProjectionServiceImpl implements ProjectionService {
                 terminal ? Math.max(0, run.updatedAt() - run.createdAt()) : 0,
                 usage == null ? null : usage.inputTokens(), usage == null ? null : usage.outputTokens(),
                 usage == null ? null : usage.inputTokens() + usage.outputTokens(),
-                usage == null ? null : usage.cacheReadTokens()));
+                usage == null ? null : usage.cacheReadTokens(), 1,
+                sourceIds(run.personaSelection(), effective, true), sourceIds(run.personaSelection(), effective, false)));
         results.values().forEach(result -> result.findings().forEach(finding -> {
             final var findingId = AnalysisFindingDocument.id(run.id(), finding.id());
             esStorageManager.save(SearchIndexReferences.ANALYSIS_RUNS, findingId, new AnalysisFindingDocument(
@@ -210,15 +213,37 @@ public class ProjectionServiceImpl implements ProjectionService {
         final var findings = result.findings() == null ? List.<GroupAnalysisResponse.Finding>of() : result.findings();
         final var terminal = !"queued".equals(result.runStatus()) && !"running".equals(result.runStatus());
         final var usage = TokenUsage.merge(run.usageByExecution().values());
+        final var selection = result.personaSelection();
+        final var combined = selection == null ? run.reviewPersonas().stream().map(GroupAnalysisResponse.Persona::id).toList()
+                : selection.passes().stream().filter(p -> "combined".equals(p.passId())).findFirst()
+                    .orElseThrow().effectiveIds();
+        final var manual = sourceIds(selection, combined, true);
+        final var automatic = sourceIds(selection, combined, false);
+        final var members = selection == null
+                ? (result.members() == null ? List.<GroupAnalysisRunDocument.MemberSelection>of() : result.members().stream()
+                    .map(m -> new GroupAnalysisRunDocument.MemberSelection(m.mergeRequestId(), combined, List.of())).toList())
+                : selection.passes().stream().filter(p -> !"combined".equals(p.passId())).map(p ->
+                    new GroupAnalysisRunDocument.MemberSelection(p.passId(), passIds(p, true), passIds(p, false))).toList();
         esStorageManager.save(SearchIndexReferences.ANALYSIS_RUNS, id, new GroupAnalysisRunDocument(run.id(),
                 GroupAnalysisRunDocument.DOCUMENT_TYPE, result.groupId(), result.groupName(), result.runStatus(),
                 run.invokedBy(), result.members() == null ? 0 : result.members().size(),
-                run.reviewPersonas().stream().map(GroupAnalysisResponse.Persona::id).toList(), findings.size(),
+                java.util.stream.Stream.concat(manual.stream(), automatic.stream()).distinct().sorted().toList(), findings.size(),
                 (int) findings.stream().filter(finding -> "posted".equals(finding.publicationStatus())).count(),
                 (int) findings.stream().filter(finding -> FAILED.equals(finding.publicationStatus())).count(),
                 result.pipelineId(), result.createdAt(), result.updatedAt(),
                 terminal ? Math.max(0, result.updatedAt() - result.createdAt()) : 0,
-                usage == null ? null : usage.inputTokens() + usage.outputTokens()));
+                usage == null ? null : usage.inputTokens() + usage.outputTokens(), 1, manual, automatic, combined, members));
+    }
+
+    private static List<String> sourceIds(final PersonaSelection selection, final List<String> legacy, final boolean manual) {
+        if (selection == null) return manual ? legacy : List.of();
+        return selection.passes().stream().flatMap(p -> passIds(p, manual).stream()).distinct().sorted().toList();
+    }
+
+    private static List<String> passIds(final PersonaSelection.Pass pass, final boolean manual) {
+        return pass.reviewers().stream().filter(r -> !r.excluded())
+                .filter(r -> r.sources().stream().anyMatch(source -> manual == "manual".equals(source)))
+                .map(PersonaSelection.Reviewer::id).distinct().sorted().toList();
     }
 
     private void projectSmartDiff(final String id) {

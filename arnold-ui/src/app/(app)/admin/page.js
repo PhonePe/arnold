@@ -32,6 +32,7 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { Overline } from '@/components/ui/Overline';
 import { Tabs } from '@/components/ui/Tabs';
 import { ExecutionModelsPanel } from '@/components/composite/ExecutionModelsPanel';
+import { PersonaSubscriptions } from '@/components/composite/PersonaSubscriptions';
 import { ReviewMetricsPanel } from '@/components/composite/ReviewMetricsPanel';
 import { TokenUsagePanel } from '@/components/composite/TokenUsagePanel';
 import {
@@ -92,6 +93,7 @@ function RuntimeField({ label, value, detail }) {
 const ADMIN_TABS = [
   { key: 'sync', label: 'Sync controls' },
   { key: 'models', label: 'Execution models' },
+  { key: 'subscriptions', label: 'Persona subscriptions' },
   { key: 'metrics', label: 'Review metrics' },
   { key: 'tokens', label: 'Token usage' },
 ];
@@ -177,6 +179,7 @@ export default function AdminPage() {
       {tab === 'metrics' ? <ReviewMetricsPanel /> : null}
       {tab === 'tokens' ? <TokenUsagePanel /> : null}
       {tab === 'models' ? <ExecutionModelsPanel /> : null}
+      {tab === 'subscriptions' ? <PersonaSubscriptions shared /> : null}
 
       {tab === 'sync' && status === 'loading' ? <LoadingState label="Loading cluster sync controls" /> : null}
       {tab === 'sync' && status === 'error' ? (

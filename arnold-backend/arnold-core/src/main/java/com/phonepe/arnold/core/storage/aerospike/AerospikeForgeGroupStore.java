@@ -19,8 +19,6 @@ package com.phonepe.arnold.core.storage.aerospike;
 import com.aerospike.client.IAerospikeClient;
 import com.aerospike.client.policy.RecordExistsAction;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.livetheoogway.crudstore.aerospike.AerospikeStore;
-import com.livetheoogway.crudstore.aerospike.DefaultErrorHandler;
 import com.livetheoogway.crudstore.aerospike.NamespaceSet;
 import com.phonepe.arnold.core.guice.bindings.AerospikeSets;
 import com.phonepe.arnold.core.model.vcs.ForgeGroup;
@@ -28,12 +26,12 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 
 @Singleton
-public class AerospikeForgeGroupStore extends AerospikeStore<ForgeGroup> {
+public class AerospikeForgeGroupStore extends PolicyScopeStore<ForgeGroup> {
     @Inject
     public AerospikeForgeGroupStore(IAerospikeClient client, @AerospikeSets.ForgeGroup NamespaceSet set,
                                     ObjectMapper mapper) {
         super(client, set, mapper,
-                ForgeGroup.class, new DefaultErrorHandler<>(), INDEX_DISABLED_STORE_SETTING);
+                ForgeGroup.class, false);
         createPolicy.recordExistsAction = RecordExistsAction.REPLACE;
     }
 

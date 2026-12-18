@@ -43,6 +43,7 @@ import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
 import javax.ws.rs.QueryParam;
 import javax.ws.rs.core.MediaType;
+import com.phonepe.arnold.models.analysis.PersonaSelection;
 import java.util.List;
 
 @Path("/merge-request-groups/v1")
@@ -51,6 +52,16 @@ import java.util.List;
 public class MergeRequestGroupResource {
     private final MergeRequestGroupService service;
     private final GroupAnalysisService analyses;
+
+    @POST
+    @Path("/{groupId}/analyses/preview")
+    @PermitAll
+    @Consumes(MediaType.APPLICATION_JSON)
+    public ArnoldResponse<PersonaSelection> preview(
+            @Auth final ArnoldPrincipal user, @PathParam("groupId") final String groupId,
+            @Valid @javax.validation.constraints.NotNull final GroupAnalysisResponse.StartRequest request) {
+        return ArnoldResponse.ok(analyses.preview(AuthenticatedUser.id(user), groupId, request));
+    }
 
     @POST
     @Path("/{groupId}/analyses")

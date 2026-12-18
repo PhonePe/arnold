@@ -17,6 +17,7 @@
 package com.phonepe.arnold.core.model.analysis;
 
 import com.phonepe.arnold.models.analysis.ExecutionOptions;
+import com.phonepe.arnold.models.analysis.PersonaSelection;
 
 import com.livetheoogway.crudstore.core.Id;
 import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
@@ -37,12 +38,21 @@ public record AnalysisRun(
         String requestFingerprint,
         long createdAt,
         long updatedAt,
-        ExecutionOptions execution
+        ExecutionOptions execution,
+        PersonaSelection personaSelection
 ) implements Id {
     public AnalysisRun {
         personaIds = personaIds == null ? List.of() : List.copyOf(personaIds);
         results = results == null ? Map.of() : Map.copyOf(results);
         reviewPersonas = reviewPersonas == null ? List.of() : List.copyOf(reviewPersonas);
+    }
+
+    public AnalysisRun(String id, String mergeRequestId, List<String> personaIds, String invokedBy,
+                       String status, Map<String, PersonaReviewResult> results, Long pipelineId, String failureDetail,
+                       List<ReviewPersonaSnapshot> reviewPersonas, String requestFingerprint, long createdAt, long updatedAt,
+                       ExecutionOptions execution) {
+        this(id, mergeRequestId, personaIds, invokedBy, status, results, pipelineId, failureDetail,
+                reviewPersonas, requestFingerprint, createdAt, updatedAt, execution, null);
     }
 
     public AnalysisRun(String id, String mergeRequestId, List<String> personaIds, String invokedBy,

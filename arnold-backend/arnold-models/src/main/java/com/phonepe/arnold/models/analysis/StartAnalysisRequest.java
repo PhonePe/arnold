@@ -41,6 +41,8 @@ public class StartAnalysisRequest {
     List<@NotBlank @Size(max = 2048) String> jiraTickets;
     @Size(max = 4000)
     String reviewContext;
-    @Size(max = 3)
     List<@NotBlank String> reviewPersonaIds;
+    List<@NotBlank String> excludedReviewPersonaIds;
+    @Size(max = 64)
+    String selectionDigest;
 }

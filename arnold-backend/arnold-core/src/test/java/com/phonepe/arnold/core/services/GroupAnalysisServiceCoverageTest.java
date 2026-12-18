@@ -23,6 +23,11 @@ import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.analysis.GroupAnalysisRun;
 import com.phonepe.arnold.core.model.mergequeue.MergeRequestGroup;
 import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
+import com.phonepe.arnold.core.ArnoldCoreConfiguration;
+import com.phonepe.arnold.core.runner.RunnerConfiguration;
+import com.phonepe.arnold.core.services.impl.PersonaSelectionResolver;
+import com.phonepe.arnold.core.services.impl.PersonaSelectionResolverTest;
+import com.phonepe.arnold.core.services.impl.PersonaSubscriptionService;
 import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
 import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeGroupAnalysisRunStore;
@@ -61,6 +66,8 @@ class GroupAnalysisServiceCoverageTest {
     private ArnoldSignalPublisher signals;
     private GroupAnalysisService service;
     private AtomicReference<GroupAnalysisRun> saved;
+    private final PersonaSubscriptionService subscriptions = mock(PersonaSubscriptionService.class);
+    private final ArnoldCoreConfiguration config = new ArnoldCoreConfiguration();
 
     @BeforeEach
     void setUp() {
@@ -71,7 +78,9 @@ class GroupAnalysisServiceCoverageTest {
         pipelines = mock(RunnerDispatcher.class);
         locks = mock(LeaderElectionService.class);
         signals = mock(ArnoldSignalPublisher.class);
-        service = new GroupAnalysisService(store, groups, changeRequests, personas, pipelines, locks, signals,
+        service = new GroupAnalysisService(store, groups, changeRequests,
+                new PersonaSelectionResolver(subscriptions, personas, config, new com.fasterxml.jackson.databind.ObjectMapper()),
+                pipelines, locks, signals,
                 mock(com.phonepe.arnold.core.services.impl.ProjectionQueue.class));
         saved = new AtomicReference<>();
         when(store.getWithVersion(anyString())).thenAnswer(call ->
@@ -105,6 +114,7 @@ class GroupAnalysisServiceCoverageTest {
         when(groups.get(GROUP)).thenReturn(Optional.of(new MergeRequestGroup(GROUP, "owner", "Feature", List.of(MR_1, MR_2), 1, 1)));
         for (final var id : List.of(MR_1, MR_2)) {
             final var stored = mock(ChangeRequestRecord.class);
+            when(stored.id()).thenReturn(id);
             when(stored.provider()).thenReturn(VersionControlProviderType.GITLAB);
             when(stored.webUrl()).thenReturn("url-" + id);
             when(changeRequests.record(id)).thenReturn(Optional.of(stored));
@@ -129,6 +139,42 @@ class GroupAnalysisServiceCoverageTest {
 
     private static ArnoldErrorCode code(final Runnable action) {
         return assertThrows(ArnoldError.class, action::run).getErrorCode();
+    }
+
+    @Test
+    void testStart_shouldPinPerMemberPoliciesAndRejectChangedSelectionsBeforeDispatch() {
+        stubLiveMembers();
+        final var req = new StartRequest(null, null, null, null, null);
+        final var runner = new RunnerConfiguration();
+        config.setRunner(runner);
+        when(subscriptions.sources(eq("owner"), anyList())).thenReturn(Map.of(MR_1, Map.of("p", List.of("project")), MR_2, Map.of()));
+        when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 1));
+        assertThrows(ArnoldError.class, () -> service.start("owner", GROUP, req));
+        verify(store, never()).create(any());
+        verifyNoInteractions(pipelines);
+        runner.setSupportsResolvedPersonas(true);
+        final var digest = service.preview("owner", GROUP, req).selectionDigest();
+        final var conditional = new StartRequest(null, null, null, null, null, null, digest);
+        when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 2));
+        final var outdated = assertThrows(ArnoldError.class, () -> service.start("owner", GROUP, conditional));
+        assertNotNull(outdated.getDetails().get("preview"));
+        verifyNoInteractions(pipelines);
+        when(store.list()).thenAnswer(call -> saved.get() == null ? List.of() : List.of(saved.get()));
+        doAnswer(call -> { saved.set(call.getArgument(0)); return null; }).when(store).create(any(GroupAnalysisRun.class));
+        final var response = service.start("owner", GROUP, req);
+        assertEquals(1, response.personaSelection().assignments());
+        assertTrue(response.reviewPersonas().isEmpty());
+        final var manifest = service.manifest(response.runId(), response.executionId());
+        assertTrue(manifest.reviewPersonas().isEmpty());
+        assertEquals("instructions 2", manifest.memberReviewPersonas().get(MR_1).get(0).instructions());
+        assertEquals(List.of(), manifest.memberReviewPersonas().get(MR_2));
+        when(subscriptions.sources(eq("owner"), anyList())).thenReturn(Map.of(MR_1, Map.of("p", List.of("renamed")), MR_2, Map.of()));
+        assertEquals(response.runId(), service.start("owner", GROUP, req).runId());
+        when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 3));
+        assertEquals(response.runId(), assertThrows(ArnoldError.class,
+                () -> service.start("owner", GROUP, req)).getDetails().get("runId"));
+        assertEquals(manifest, service.manifest(response.runId(), response.executionId()));
+        verify(pipelines, times(1)).submit(any());
     }
 
     @Test
@@ -195,7 +241,6 @@ class GroupAnalysisServiceCoverageTest {
     @Test
     void testStart_shouldCreateRunAndDispatch_whenGroupValid() {
         stubLiveMembers();
-        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of(new ReviewPersonaSnapshot("p", "P", "i", 1)));
         when(store.list()).thenReturn(List.of());
         doAnswer(call -> {
             saved.set(call.getArgument(0));
@@ -214,10 +259,10 @@ class GroupAnalysisServiceCoverageTest {
     void testStart_shouldReuseActiveRun_whenSameContext() {
         stubLiveMembers();
         final var existing = run("running", System.currentTimeMillis());
-        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of(new ReviewPersonaSnapshot("p", "P", "i", 1)));
+        when(personas.get("owner", "p")).thenReturn(com.phonepe.arnold.core.services.impl.PersonaSelectionResolverTest.persona("p", 1));
         when(store.list()).thenReturn(List.of(existing));
 
-        final var response = service.start("owner", GROUP, new StartRequest(null, null, null, null, null));
+        final var response = service.start("owner", GROUP, new StartRequest(null, null, null, List.of("p"), null));
 
         assertEquals("execution", response.executionId());
         verify(store, never()).create(any());
@@ -226,7 +271,6 @@ class GroupAnalysisServiceCoverageTest {
     @Test
     void testStart_shouldRejectConflict_whenActiveRunHasDifferentContext() {
         stubLiveMembers();
-        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of(new ReviewPersonaSnapshot("p", "P", "i", 1)));
         when(store.list()).thenReturn(List.of(run("running", System.currentTimeMillis())));
         final var other = new StartRequest(null, null, "different", null, null);
         assertEquals(ArnoldErrorCode.CONFLICT_ERROR, code(() -> service.start("owner", GROUP, other)));
@@ -236,11 +280,24 @@ class GroupAnalysisServiceCoverageTest {
     @Test
     void testStart_shouldFail_whenLockNotAcquired() {
         stubLiveMembers();
-        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of());
         when(locks.acquireOrRenew(anyString(), anyString(), anyLong()))
                 .thenReturn(new LeaderElectionService.Leadership(false, "x", 0));
         assertEquals(ArnoldErrorCode.CONFLICT_ERROR,
                 code(() -> service.start("owner", GROUP, new StartRequest(null, null, null, null, null))));
+    }
+
+    @Test
+    void testPreviewAndStart_shouldRejectGroup_whenOneLiveMemberIsMergedOrClosed() {
+        stubLiveMembers();
+        final var member = changeRequests.resolve(VersionControlProviderType.GITLAB, "url-" + MR_2, "owner");
+        final var request = new StartRequest(null, null, null, null, null);
+        for (final var state : List.of("merged", "closed")) {
+            when(member.state()).thenReturn(state);
+            assertEquals(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED, code(() -> service.preview("owner", GROUP, request)));
+            assertEquals(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED, code(() -> service.start("owner", GROUP, request)));
+        }
+        verify(store, never()).create(any());
+        verify(pipelines, never()).submit(any());
     }
 
     @Test
@@ -255,7 +312,6 @@ class GroupAnalysisServiceCoverageTest {
     @Test
     void testStart_shouldMarkRunFailed_whenPipelineTriggerFails() {
         stubLiveMembers();
-        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of());
         when(store.list()).thenReturn(List.of());
         doAnswer(call -> {
             saved.set(call.getArgument(0));

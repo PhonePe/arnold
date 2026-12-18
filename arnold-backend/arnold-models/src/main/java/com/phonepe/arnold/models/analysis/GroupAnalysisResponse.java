@@ -30,14 +30,14 @@ public record GroupAnalysisResponse(
         List<Member> members, Map<String, String> memberStatuses, List<Finding> findings,
         List<AnalysisPersonaResponse> reviewPersonas,
         String detail, Long pipelineId, String pipelineUrl, boolean stale,
-        long createdAt, long updatedAt, ExecutionOptions execution, TokenUsage usage
+        long createdAt, long updatedAt, ExecutionOptions execution, TokenUsage usage, PersonaSelection personaSelection
 ) {
     public GroupAnalysisResponse(String runId, String groupId, String groupName, String executionId, String runStatus,
                                  List<Member> members, Map<String, String> memberStatuses, List<Finding> findings,
                                  List<AnalysisPersonaResponse> reviewPersonas, String detail, Long pipelineId,
                                  String pipelineUrl, boolean stale, long createdAt, long updatedAt) {
         this(runId, groupId, groupName, executionId, runStatus, null, members, memberStatuses, findings, reviewPersonas,
-                detail, pipelineId, pipelineUrl, stale, createdAt, updatedAt, null, null);
+                detail, pipelineId, pipelineUrl, stale, createdAt, updatedAt, null, null, null);
     }
 
     public GroupAnalysisResponse(String runId, String groupId, String groupName, String executionId, String runStatus,
@@ -46,7 +46,7 @@ public record GroupAnalysisResponse(
                                  String pipelineUrl, boolean stale, long createdAt, long updatedAt,
                                  ExecutionOptions execution) {
         this(runId, groupId, groupName, executionId, runStatus, null, members, memberStatuses, findings, reviewPersonas,
-                detail, pipelineId, pipelineUrl, stale, createdAt, updatedAt, execution, null);
+                detail, pipelineId, pipelineUrl, stale, createdAt, updatedAt, execution, null, null);
     }
 
     public GroupAnalysisResponse {
@@ -69,8 +69,13 @@ public record GroupAnalysisResponse(
     public record StartRequest(@Size(max = 2048) String rfcUrl,
                                @Size(max = 10) List<@NotBlank @Size(max = 2048) String> jiraTickets,
                                @Size(max = 4000) String reviewContext,
-                               @Size(max = 3) List<@NotBlank String> reviewPersonaIds,
-                               @Valid ExecutionOptions execution) {
+                               List<@NotBlank String> reviewPersonaIds,
+                               @Valid ExecutionOptions execution, List<@NotBlank String> excludedReviewPersonaIds,
+                               @Size(max = 64) String selectionDigest) {
+        public StartRequest(String rfcUrl, List<String> jiraTickets, String reviewContext, List<String> reviewPersonaIds,
+                            ExecutionOptions execution) {
+            this(rfcUrl, jiraTickets, reviewContext, reviewPersonaIds, execution, null, null);
+        }
         public StartRequest(String rfcUrl, List<String> jiraTickets, String reviewContext, List<String> reviewPersonaIds) {
             this(rfcUrl, jiraTickets, reviewContext, reviewPersonaIds, null);
         }
@@ -100,5 +105,7 @@ public record GroupAnalysisResponse(
     public record Persona(String id, String name, String instructions, long version) { }
 
     public record Manifest(GroupAnalysisResponse run, StartRequest context, List<Persona> reviewPersonas,
-                           boolean publicationOnly, Map<String, MemberReview> memberReviews) { }
+                           boolean publicationOnly, Map<String, MemberReview> memberReviews,
+                           @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                           Map<String, List<Persona>> memberReviewPersonas) { }
 }

@@ -31,6 +31,7 @@ import javax.validation.constraints.Min;
 public class RunnerConfiguration {
 
     private RunnerMode mode = RunnerMode.LOCAL;
+    private boolean supportsResolvedPersonas;
 
     @Valid
     private Local local = new Local();

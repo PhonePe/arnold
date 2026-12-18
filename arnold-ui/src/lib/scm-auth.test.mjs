@@ -32,6 +32,9 @@ test('reconnect signal is recognised for either provider regardless of the reque
 
 test('session expiry wins and legacy GitLab 401s still reconnect GitLab only when flagged', () => {
   assert.deepEqual(classifyAuthFailure({ status: 401, body: { errorCode: 'SESSION_EXPIRED' } }), { kind: 'session' });
+  for (const errorCode of ['PR004', 'OIM004', 'OIM011']) {
+    assert.deepEqual(classifyAuthFailure({ status: 401, body: { errorCode } }), { kind: 'session' });
+  }
   assert.deepEqual(classifyAuthFailure({ status: 401, body: 'Unauthorized' }), { kind: 'session' });
   assert.deepEqual(classifyAuthFailure({ status: 401, body: { errorCode: 2000 }, gitLabAuthorization: true }), { kind: 'reconnect', provider: 'GITLAB' });
   assert.equal(classifyAuthFailure({ status: 401, body: { errorCode: 2000 } }), null);
