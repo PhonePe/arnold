@@ -45,6 +45,9 @@ test('group polling opts out of live verification without changing the normal de
 test('only an expired UI session redirects to sign-in', async () => {
   for (const [errorCode, gitLabAuthorization, expectedRedirects, expectedEvents] of [
     ['SESSION_EXPIRED', false, 1, 0],
+    ['PR004', false, 1, 0],
+    ['OIM004', false, 1, 0],
+    ['OIM011', false, 1, 0],
     [2000, true, 0, 2],
     [2000, false, 0, 0],
     [undefined, false, 0, 0],
