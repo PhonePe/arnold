@@ -187,7 +187,7 @@ export function mapUserMergeRequestPageResponse(response) {
   };
 }
 
-function mapMergeRequestGroupResponse(response) {
+export function mapMergeRequestGroupResponse(response) {
   if (!response || !Array.isArray(response.members)) invalid();
   return {
     id: requiredString(response.id),
@@ -556,6 +556,7 @@ export function mapAnalysisResponse(response) {
       name: requiredString(persona.name),
       version: requiredNumber(persona.version),
     })) : [],
+    personaSelection: response.personaSelection ?? null,
     findings: Array.isArray(response.findings) ? response.findings.map((finding) => ({
       id: requiredString(finding.id),
       headSha: requiredString(finding.headSha),
@@ -623,6 +624,8 @@ export function mapPersonaMetricsResponse(response) {
     from: requiredNumber(response.from),
     to: requiredNumber(response.to),
     runs: requiredNumber(response.runs || 0),
+    manualRuns: nullableNumber(response.manualRuns),
+    automaticRuns: nullableNumber(response.automaticRuns),
     findings: {
       total: requiredNumber(findings.total || 0),
       posted: requiredNumber(findings.posted || 0),

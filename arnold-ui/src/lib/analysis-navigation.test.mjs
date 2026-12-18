@@ -16,7 +16,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisEntry, analysisHref, defaultHistoryInvoker, groupStartHistoryHref, historyRunHref, reviewHref, reviewHrefFromChangeRequestId, runPersonaIds } from './analysis-navigation.mjs';
+import { analysisEntry, analysisHref, defaultHistoryInvoker, groupStartHistoryHref, historyRunHref, reuseAnalysisHref, reviewHref, reviewHrefFromChangeRequestId, runPersonaIds } from './analysis-navigation.mjs';
 
 test('builds canonical review links', () => {
   assert.equal(reviewHref({ projectId: '42', iid: 7 }), '/review/GITLAB/42/7');
@@ -72,4 +72,16 @@ test('group start keeps a reused run visible to a second user', () => {
   const run = { runId: 'shared-run', invokedBy: 'alice' };
   assert.equal(groupStartHistoryHref(run, 'alice'), '/history?runId=shared-run&invoker=me');
   assert.equal(groupStartHistoryHref(run, 'bob'), '/history?runId=shared-run');
+});
+
+test('reuse restores only manual intent and skips, including an explicit empty manual selection', () => {
+  const run = { reviewPersonas: [{ id: 'automatic' }], personaSelection: {
+    manualReviewPersonaIds: [], excludedReviewPersonaIds: ['skipped'],
+  } };
+  for (const [field, param] of [['groupId', 'groupId'], ['changeRequestId', 'mergeRequestId']]) {
+    const url = new URL(reuseAnalysisHref({ ...run, [field]: 'target' }), 'https://arnold.example');
+    assert.equal(url.searchParams.get(param), 'target');
+    assert.equal(url.searchParams.get('personas'), '');
+    assert.equal(url.searchParams.get('excluded'), 'skipped');
+  }
 });

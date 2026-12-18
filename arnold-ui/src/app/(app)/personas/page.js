@@ -29,9 +29,10 @@ import { Overline } from '@/components/ui/Overline';
 import { Tabs } from '@/components/ui/Tabs';
 import { useUser } from '@/components/layout/AppLayout';
 import { PersonaMetricsDetail, PersonaMetricsStrip, PERSONA_METRICS_DAYS, personaMetricsRange } from '@/components/composite/PersonaMetrics';
-import { createPersona, deletePersona, fetchPersonaMetricsSummary, fetchPersonas, fetchUsers, publishPersona, unpublishPersona, updatePersona } from '@/lib/api';
+import { contributorNotice, PersonaSubscriptions } from '@/components/composite/PersonaSubscriptions';
+import { createPersona, deletePersona, fetchPersonaMetricsSummary, fetchPersonas, fetchSubscriberCounts, fetchUsers, publishPersona, unpublishPersona, updatePersona } from '@/lib/api';
 
-const tabs = [{ key: 'discover', label: 'Discover' }, { key: 'mine', label: 'Managed by me' }];
+const tabs = [{ key: 'discover', label: 'Discover' }, { key: 'mine', label: 'Managed by me' }, { key: 'subscriptions', label: 'My subscriptions' }];
 const POLICY_ID_PATTERN = '[A-Za-z0-9][A-Za-z0-9._\\-]*';
 const POLICY_ID_HINT = 'Unique; letters, digits, . _ - only (no spaces).';
 const emptyPolicy = () => ({ version: 1, guidance: '', rules: [], prerequisites: [], ignore: [] });
@@ -176,8 +177,11 @@ export default function PersonasPage() {
   async function changePublication(persona) {
     setMutation(persona.id); setError(null);
     try {
-      if (persona.status === 'PUBLISHED') await unpublishPersona(persona.id, persona.version);
-      else await publishPersona(persona.id, persona.version);
+      if (persona.status === 'PUBLISHED') {
+        const { personal, project, namespace } = await fetchSubscriberCounts(persona.id);
+        if (!window.confirm(`Unpublish ${persona.name}? This pauses automatic reviews for ${personal} personal, ${project} project and ${namespace} namespace subscriptions. Existing runs are unchanged.`)) return;
+        await unpublishPersona(persona.id, persona.version);
+      } else await publishPersona(persona.id, persona.version);
       await reload();
     } catch (nextError) { setError(nextError); } finally { setMutation(null); }
   }
@@ -247,6 +251,7 @@ export default function PersonasPage() {
       {editorOpen ? (
         <form onSubmit={save} className="mb-6 border border-border-2 bg-surface">
           <div className="flex items-center justify-between border-b border-border bg-surface-2 px-5 py-3"><div><h2 className="font-display text-lg font-bold text-fg">{editing ? `Edit ${editing.name}` : 'Create persona'}</h2><p className="text-xs text-muted">Define guidance, rules, prerequisites, and exclusions as a version 1 review policy.</p></div><Button type="button" variant="ghost" size="xs" onClick={closeEditor} aria-label="Close editor"><X className="h-4 w-4" /></Button></div>
+          <p className="px-5 pt-4 text-sm text-muted">{contributorNotice}</p>
           <div className="grid gap-4 p-5 lg:grid-cols-2">
             <div><Label htmlFor="persona-name">Name</Label><Input id="persona-name" className="mt-2" maxLength={80} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></div>
             <div><Label htmlFor="persona-tags">Focus tags</Label><Input id="persona-tags" className="mt-2" value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} placeholder="security, payments, reliability" /></div>
@@ -333,12 +338,14 @@ export default function PersonasPage() {
       ) : null}
 
       {error ? <ErrorState className="mb-5" title="Persona operation failed" error={error} onRetry={reload} /> : null}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-y border-border py-4"><Tabs items={tabs} activeKey={tab} onTabChange={setTab} variant="segment" /><label className="relative w-full sm:w-80"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" /><Input className="pl-9" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search personas or tags" aria-label="Search personas" /></label></div>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-y border-border py-4"><Tabs items={tabs} activeKey={tab} onTabChange={setTab} variant="segment" />{tab !== 'subscriptions' ? <label className="relative w-full sm:w-80"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" /><Input className="pl-9" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search personas or tags" aria-label="Search personas" /></label> : null}</div>
+      {tab === 'subscriptions' ? <PersonaSubscriptions personas={personas} /> : <>
       {!personas && !error ? <LoadingState label="Loading persona marketplace" /> : null}
       {personas && visible.length === 0 ? <EmptyState title={tab === 'mine' ? 'No personas managed yet' : 'No personas match'} description={tab === 'mine' ? 'Create a persona or ask a contributor to add you.' : 'Try another search.'} /> : null}
       {metrics ? <p className="mb-3 font-mono text-[11px] text-muted">Last {PERSONA_METRICS_DAYS} days (IST) · personas posted {metrics.personas.reduce((sum, entry) => sum + entry.posted, 0)} findings · general Arnold posted {metrics.general.posted} ({metrics.general.acceptanceRate == null ? '—' : `${metrics.general.acceptanceRate.toFixed(1)}%`} accepted)</p> : null}
       {metrics ? <p className="mb-3 text-xs text-muted">Feedback counts and acceptance rates only include inline Arnold comments with a known posting date and diff position.</p> : null}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map((persona) => <PersonaCard key={persona.id} persona={persona} metrics={metricsById.get(persona.id) || (metrics ? { runs: 0, posted: 0, feedback: 0, acceptanceRate: null } : null)} managed={persona.contributorIds.includes(user?.id)} onEdit={openEditor} onPublish={changePublication} />)}</div>
+      </>}
     </div>
   );
 }

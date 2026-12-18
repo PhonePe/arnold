@@ -20,6 +20,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Overline } from '@/components/ui/Overline';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { TokenUsageDetails } from '@/components/composite/TokenUsageDetails';
+import { PersonaPasses } from '@/components/composite/PersonaPasses';
 
 export function AnalysisRunDetail({
   title,
@@ -28,6 +29,8 @@ export function AnalysisRunDetail({
   progressValue,
   progressMax,
   personas = [],
+  selection,
+  members,
   metadata = [],
   usage = null,
   notice,
@@ -50,9 +53,9 @@ export function AnalysisRunDetail({
         <ProgressBar value={progressValue} max={Math.max(progressMax, 1)} color={state.progress} />
       </div>
 
-      {personas.length ? <div className="mt-4">
+      {selection ? <PersonaPasses className="mt-4" selection={selection} members={members} /> : personas.length ? <div className="mt-4">
         <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.08em] text-faint">Review personas</p>
-        <div className="flex flex-wrap gap-2">{personas.map((persona) => <Badge key={`${persona.id}:${persona.version}`} variant="info">{persona.name}</Badge>)}</div>
+        <div className="flex flex-wrap gap-2">{personas.map((persona) => <Badge key={`${persona.id}:${persona.version}`} variant="info">{persona.name} v{persona.version}</Badge>)}</div>
       </div> : null}
 
       <dl className="mt-5 divide-y divide-border border-y border-border">

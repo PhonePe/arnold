@@ -25,6 +25,7 @@ import { AnalysisFindings } from '@/components/composite/AnalysisFindings';
 import { AnalysisRunDetail } from '@/components/composite/AnalysisRunDetail';
 import { retryGroupAnalysis } from '@/lib/api';
 import { mapTokenUsage } from '@/lib/contracts';
+import { reuseAnalysisHref } from '@/lib/analysis-navigation.mjs';
 
 function presentation(runStatus) {
   if (runStatus === 'partial') return { label: 'Partial', variant: 'warning', border: 'border-l-tertiary', progress: 'tertiary' };
@@ -68,6 +69,8 @@ export function GroupAnalysisDetail({ run: current, onRefresh, detailError, clas
       progressValue={publishedFindings}
       progressMax={current.findings.length}
       personas={current.reviewPersonas}
+      selection={current.personaSelection}
+      members={current.members}
       usage={mapTokenUsage(current.usage)}
       metadata={[
         ['Type', 'MR group'],
@@ -81,7 +84,7 @@ export function GroupAnalysisDetail({ run: current, onRefresh, detailError, clas
       ]}
       notice={current.stale ? <p role="status" className="mt-4 border border-warn p-3 text-sm text-warn">These results are stale or could not be verified against the current group. They describe the saved revisions; start a new analysis for the current group.</p> : null}
       actions={<>
-        {finished ? <Button className="w-full" variant="primary" onClick={() => router.push(`/analyze?groupId=${encodeURIComponent(current.groupId)}`)}><Play className="h-4 w-4" aria-hidden="true" />Run analysis again</Button> : null}
+        {finished ? <Button className="w-full" variant="primary" onClick={() => router.push(reuseAnalysisHref(current))}><Play className="h-4 w-4" aria-hidden="true" />Reuse settings</Button> : null}
         {canRetry ? <>
           <Button className="w-full" variant="secondary" disabled={retrying} onClick={retry}><RefreshCw className="h-4 w-4" aria-hidden="true" />{retrying ? 'Starting…' : 'Retry analysis'}</Button>
           <p className="text-xs text-muted">Uses the original context and resumes saved reviews.</p>

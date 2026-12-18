@@ -59,12 +59,16 @@ export function PersonaMetricsDetail({ personaId }) {
       {state.status === 'error' ? <ErrorState title="Could not load persona metrics" error={state.error} /> : null}
       {data ? <>
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <Stat label="Distinct runs" value={data.runs} />
+          <Stat label="Manual runs" value={data.manualRuns ?? '—'} />
+          <Stat label="Automatic runs" value={data.automaticRuns ?? '—'} />
           <Stat label="Posted findings" value={data.findings.posted} />
           <Stat label="Failed" value={data.findings.failed} />
           <Stat label="Comments with feedback" value={data.acceptance.feedback} />
           <Stat label="Accepted" value={`${percent(data.acceptance.acceptanceRate)} (${data.acceptance.accepted}/${data.acceptance.actionable})`} />
           <Stat label="Resolved" value={`${percent(data.resolution.resolutionRate)} (${data.resolution.resolved}/${data.resolution.resolvable})`} />
         </dl>
+        <p className="mt-2 text-xs text-muted">A run with both sources counts in each breakdown, but only once in distinct runs.</p>
         {data.weekly.length ? <div className="mt-4">
           <p className="font-mono text-[10px] uppercase tracking-[0.06em] text-faint">Weekly findings · acceptance</p>
           <div className="mt-2 flex h-20 items-end gap-1" role="img" aria-label="Weekly findings">{data.weekly.map((week) => (

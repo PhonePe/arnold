@@ -64,6 +64,16 @@ export function analysisEntry(reviewState, changeRequestId) {
 }
 
 export function runPersonaIds(run) {
+  if (run.personaSelection) return run.personaSelection.manualReviewPersonaIds;
   const ids = run.reviewPersonas?.length ? run.reviewPersonas.map((persona) => persona.id) : run.personaIds || [];
   return ids.filter((id) => id !== 'improve').slice(0, 3);
+}
+
+export function reuseAnalysisHref(run) {
+  const params = new URLSearchParams(run.groupId ? { groupId: run.groupId } : { mergeRequestId: run.changeRequestId });
+  params.set('personas', runPersonaIds(run).join(','));
+  params.set('excluded', (run.personaSelection?.excludedReviewPersonaIds || []).join(','));
+  if (run.execution?.harness) params.set('harness', run.execution.harness);
+  if (run.execution?.model) params.set('model', run.execution.model);
+  return `/analyze?${params}`;
 }
