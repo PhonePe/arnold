@@ -274,7 +274,8 @@ public class AnalysisServiceImpl implements AnalysisService {
                 .map(PersonaReviewResult::detail).filter(Objects::nonNull).findFirst().orElse(null);
         final var record = changeRequests.record(run.mergeRequestId()).orElse(null);
         return new AnalysisResponse(run.mergeRequestId(), record == null ? null : record.repositoryPath(),
-                record == null ? null : record.title(), run.invokedBy(), state.name(), run.id(), run.personaIds(),
+                record == null ? null : record.webUrl(), record == null ? null : record.title(),
+                run.invokedBy(), state.name(), run.id(), run.personaIds(),
                 run.status(), run.results().size(), run.pipelineId(), pipelineUrl(run.pipelineId()), outcome, detail,
                 run.reviewPersonas().stream()
                 .map(persona -> new AnalysisPersonaResponse(persona.id(), persona.name(), persona.version())).toList(),

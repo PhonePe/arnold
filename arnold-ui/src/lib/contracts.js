@@ -539,6 +539,7 @@ export function mapAnalysisResponse(response) {
   return {
     changeRequestId,
     repositoryPath: nullableString(response.repositoryPath),
+    webUrl: nullableString(response.webUrl),
     title: nullableString(response.title),
     invokedBy: nullableString(response.invokedBy),
     reviewState: requiredString(response.reviewState),
