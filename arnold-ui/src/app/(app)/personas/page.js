@@ -29,7 +29,7 @@ import { Overline } from '@/components/ui/Overline';
 import { Tabs } from '@/components/ui/Tabs';
 import { useUser } from '@/components/layout/AppLayout';
 import { PersonaMetricsDetail, PersonaMetricsStrip, PERSONA_METRICS_DAYS, personaMetricsRange } from '@/components/composite/PersonaMetrics';
-import { contributorNotice, PersonaSubscriptions } from '@/components/composite/PersonaSubscriptions';
+import { contributorNotice, PersonaSubscriptions, usePersonaMembership } from '@/components/composite/PersonaSubscriptions';
 import { createPersona, deletePersona, fetchPersonaMetricsSummary, fetchPersonas, fetchSubscriberCounts, fetchUsers, publishPersona, unpublishPersona, updatePersona } from '@/lib/api';
 
 const tabs = [{ key: 'discover', label: 'Discover' }, { key: 'mine', label: 'Managed by me' }, { key: 'subscriptions', label: 'My subscriptions' }];
@@ -40,7 +40,8 @@ const emptyForm = (userId = null) => ({
   name: '', summary: '', policy: emptyPolicy(), tags: '', contributorIds: userId ? [userId] : [],
 });
 
-function PersonaCard({ persona, metrics, managed, onEdit, onPublish }) {
+function PersonaCard({ persona, metrics, managed, personal, onEdit, onPublish }) {
+  const subscribed = personal.membership?.includes(persona.id);
   return (
     <article className="flex flex-col border border-border bg-surface p-5">
       <div className="flex items-start gap-3">
@@ -64,7 +65,12 @@ function PersonaCard({ persona, metrics, managed, onEdit, onPublish }) {
         <pre className="max-h-52 overflow-auto whitespace-pre-wrap border-t border-border p-3 font-mono text-[11px] leading-5 text-muted">{persona.instructions}</pre>
       </details>
       <PersonaMetricsDetail personaId={persona.id} />
-      <div className="mt-auto flex items-center justify-end gap-2 pt-5">
+      <div className="mt-auto flex flex-wrap items-center gap-2 pt-5">
+        {persona.status === 'PUBLISHED' && <Button className="mr-auto" variant={subscribed ? 'secondary' : 'primary'} size="sm"
+          disabled={!personal.membership || !!personal.busy} aria-label={`${subscribed ? 'Unsubscribe from' : 'Subscribe to'} ${persona.name}`}
+          onClick={() => personal.change(persona.id, !subscribed, persona.name)}>
+          {personal.busy === persona.id ? 'Saving…' : subscribed ? 'Unsubscribe' : 'Subscribe'}
+        </Button>}
         {managed ? <Button variant="ghost" size="sm" onClick={() => onEdit(persona)}><Edit3 className="h-3.5 w-3.5" />Edit</Button> : null}
         {managed ? <Button variant="secondary" size="sm" onClick={() => onPublish(persona)}>{persona.status === 'PUBLISHED' ? 'Unpublish' : 'Publish'}</Button> : null}
       </div>
@@ -74,6 +80,7 @@ function PersonaCard({ persona, metrics, managed, onEdit, onPublish }) {
 
 export default function PersonasPage() {
   const user = useUser();
+  const personal = usePersonaMembership('');
   const [personas, setPersonas] = useState(null);
   const [users, setUsers] = useState([]);
   const [error, setError] = useState(null);
@@ -244,7 +251,7 @@ export default function PersonasPage() {
   return (
     <div className="mx-auto max-w-[1480px]">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div><Overline>Review marketplace</Overline><h1 className="mt-1 font-display text-[clamp(30px,4vw,42px)] font-bold leading-tight text-fg">Review personas</h1><p className="mt-2 max-w-[72ch] text-[15px] text-muted">Create versioned review policies and publish them to the organization. Choose personas when you configure an analysis.</p></div>
+        <div><Overline>Review marketplace</Overline><h1 className="mt-1 font-display text-[clamp(30px,4vw,42px)] font-bold leading-tight text-fg">Review personas</h1><p className="mt-2 max-w-[72ch] text-[15px] text-muted">Subscribe to specialist reviewers for analyses you start, or pick them for a single run.</p></div>
         <Button onClick={() => openEditor()}><Plus className="h-4 w-4" />Create persona</Button>
       </div>
 
@@ -339,12 +346,14 @@ export default function PersonasPage() {
 
       {error ? <ErrorState className="mb-5" title="Persona operation failed" error={error} onRetry={reload} /> : null}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-y border-border py-4"><Tabs items={tabs} activeKey={tab} onTabChange={setTab} variant="segment" />{tab !== 'subscriptions' ? <label className="relative w-full sm:w-80"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" /><Input className="pl-9" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search personas or tags" aria-label="Search personas" /></label> : null}</div>
-      {tab === 'subscriptions' ? <PersonaSubscriptions personas={personas} /> : <>
+      {tab === 'subscriptions' ? <PersonaSubscriptions personas={personas} personalState={personal} /> : <>
+      {personal.error ? <ErrorState title="Personal subscriptions unavailable" error={personal.error} onRetry={personal.retry} /> : null}
+      <p className="text-sm text-muted" role="status">{personal.message}</p>
       {!personas && !error ? <LoadingState label="Loading persona marketplace" /> : null}
-      {personas && visible.length === 0 ? <EmptyState title={tab === 'mine' ? 'No personas managed yet' : 'No personas match'} description={tab === 'mine' ? 'Create a persona or ask a contributor to add you.' : 'Try another search.'} /> : null}
+      {personas && visible.length === 0 ? <EmptyState title={query.trim() ? 'No matching personas' : tab === 'mine' ? 'No personas managed yet' : 'No published personas yet'} description={query.trim() ? 'Try another name or tag.' : tab === 'mine' ? 'Create a persona or ask a contributor to add you.' : 'Create and publish a persona to make it available for subscriptions.'} /> : null}
       {metrics ? <p className="mb-3 font-mono text-[11px] text-muted">Last {PERSONA_METRICS_DAYS} days (IST) · personas posted {metrics.personas.reduce((sum, entry) => sum + entry.posted, 0)} findings · general Arnold posted {metrics.general.posted} ({metrics.general.acceptanceRate == null ? '—' : `${metrics.general.acceptanceRate.toFixed(1)}%`} accepted)</p> : null}
       {metrics ? <p className="mb-3 text-xs text-muted">Feedback counts and acceptance rates only include inline Arnold comments with a known posting date and diff position.</p> : null}
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map((persona) => <PersonaCard key={persona.id} persona={persona} metrics={metricsById.get(persona.id) || (metrics ? { runs: 0, posted: 0, feedback: 0, acceptanceRate: null } : null)} managed={persona.contributorIds.includes(user?.id)} onEdit={openEditor} onPublish={changePublication} />)}</div>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map((persona) => <PersonaCard key={persona.id} persona={persona} personal={personal} metrics={metricsById.get(persona.id) || (metrics ? { runs: 0, posted: 0, feedback: 0, acceptanceRate: null } : null)} managed={persona.contributorIds.includes(user?.id)} onEdit={openEditor} onPublish={changePublication} />)}</div>
       </>}
     </div>
   );

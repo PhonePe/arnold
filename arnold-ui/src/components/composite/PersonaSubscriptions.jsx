@@ -20,16 +20,18 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
+import { Badge } from '@/components/ui/Badge';
+import { Input } from '@/components/ui/Input';
 import { changeSubscription, fetchPersonas, fetchSubscriptions, fetchSubscriptionTargets } from '@/lib/api';
 
 export const contributorNotice = 'Subscriptions use the latest published version at start. Contributors can change instructions or pause automatic use by unpublishing, without admin approval or notifications. Existing runs keep their recorded instructions.';
 const selectClass = 'max-w-full border border-border bg-surface-2 p-2 text-sm text-fg';
 
-function MembershipEditor({ target, personas }) {
+export function usePersonaMembership(target) {
   const [membership, setMembership] = useState(null);
-  const [choice, setChoice] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
+  const [message, setMessage] = useState('');
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -40,48 +42,67 @@ function MembershipEditor({ target, personas }) {
     return () => controller.abort();
   }, [target, reload]);
 
-  async function change(id, add) {
-    setBusy(true);
+  async function change(id, add, name) {
+    setBusy(id);
     setError(null);
+    setMessage('');
     try {
       setMembership(await changeSubscription(target, id, add));
-      setChoice('');
+      setMessage(`${name || 'Persona'} ${add ? 'subscribed' : 'unsubscribed'}.`);
     } catch (failure) { setError(failure); }
-    finally { setBusy(false); }
+    finally { setBusy(null); }
   }
 
+  return { membership, busy, error, message, change, retry: () => { setError(null); setReload(n => n + 1); } };
+}
+
+function MembershipEditor({ target, personas, state }) {
+  const { membership, busy, error, message, change, retry } = state;
+  const [query, setQuery] = useState('');
   const ids = target ? membership?.personaIds : membership;
   const inherited = membership?.inherited || {};
-  const candidates = personas.filter((persona) => persona.status === 'PUBLISHED' && !ids?.includes(persona.id));
+  const included = [...new Set([...(ids || []), ...Object.keys(inherited)])];
+  const candidates = personas.filter(p => p.status === 'PUBLISHED' && !ids?.includes(p.id));
+  const matches = candidates.filter(p => `${p.name} ${p.summary}`.toLowerCase().includes(query.trim().toLowerCase()));
   const affected = error?.details?.details?.affected;
   return <>
-    {error ? <ErrorState title="Could not update subscriptions" error={error}
+    {error ? <ErrorState title={ids ? 'Subscription not changed' : 'Could not load subscriptions'} error={error}
       action={affected ? <ul>{Object.entries(affected).map(([path, count]) => <li key={path}>{path}: {count} reviewers (limit {error.details.details.limit})</li>)}</ul> : null}
-      onRetry={!ids ? () => { setError(null); setReload(reload + 1); } : null} /> : null}
+      onRetry={!ids ? retry : null} /> : null}
     {!ids && !error ? <LoadingState label="Loading subscriptions" /> : null}
     {ids ? <>
-      <ul className="divide-y divide-border border-y border-border">{[...new Set([...ids, ...Object.keys(inherited)])].map((id) => {
+      <div className="border border-border bg-surface-2">
+      <h3 className="flex items-center justify-between border-b border-border px-4 py-3 font-display font-semibold">
+        Included by default <Badge>{included.length}</Badge>
+      </h3>
+      {!included.length ? <p className="p-4 text-sm text-muted">{target ? 'No default reviewers for this scope.' : 'No personal defaults yet.'} {candidates.length ? 'Subscribe below to include a reviewer automatically.' : ''}</p> : null}
+      <ul className="divide-y divide-border">{included.map((id) => {
         const persona = personas.find((item) => item.id === id);
-        return <li key={id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-          <div><strong>{persona?.name || id}</strong>{persona?.status !== 'PUBLISHED' && ' · Paused or unavailable'}
+        return <li key={id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+          <div className="min-w-0 break-words"><strong>{persona?.name || 'Unavailable persona'}</strong>{persona?.status !== 'PUBLISHED' && <Badge className="ml-2" variant="warning">Paused</Badge>}
             {inherited[id]?.length ? <p className="text-xs text-muted">Inherited from {inherited[id].join(', ')}</p> : null}
           </div>
-          {ids.includes(id) ? <Button variant="secondary" size="sm" disabled={busy} onClick={() => change(id, false)}>Remove direct subscription</Button> : null}
+          {ids.includes(id) ? <Button variant="ghost" size="sm" disabled={!!busy} aria-label={`Unsubscribe from ${persona?.name || id}`} onClick={() => change(id, false, persona?.name)}>{busy === id ? 'Saving…' : 'Unsubscribe'}</Button> : <Badge>Inherited</Badge>}
         </li>;
-      })}</ul>
-      <p className="text-xs text-muted">{ids.length} direct subscriptions</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <select className={selectClass} aria-label="Published persona to subscribe" value={choice} onChange={(e) => setChoice(e.target.value)}>
-          <option value="">Choose a published persona</option>
-          {candidates.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}
-        </select>
-        <Button size="sm" disabled={busy || !choice} onClick={() => change(choice, true)}>Subscribe</Button>
-      </div>
+      })}</ul></div>
+      <div className="space-y-2"><h3 className="font-display font-semibold">Add a reviewer</h3>
+        {candidates.length || query ? <Input aria-label="Find a reviewer" placeholder="Find a persona by name or focus" value={query} onChange={e => setQuery(e.target.value)} /> : null}
+        {matches.length ? <ul className="divide-y divide-border border border-border">{matches.map(p =>
+          <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0 flex-1"><strong className="text-sm">{p.name}</strong><p className="text-xs leading-5 text-muted">{p.summary}</p></div>
+            <Button size="sm" variant="secondary" disabled={!!busy} aria-label={`Subscribe to ${p.name}`} onClick={() => change(p.id, true, p.name)}>{busy === p.id ? 'Saving…' : 'Subscribe'}</Button>
+          </li>)}</ul> : <p className="text-sm text-muted">{query ? 'No matches. Try another name or focus.' : personas.some(p => p.status === 'PUBLISHED') ? 'You have added every published persona.' : 'No published personas yet. A persona must be published before it can be subscribed to.'}</p>}
+      </div><span className="sr-only" role="status">{message}</span>
     </> : null}
   </>;
 }
 
-export function PersonaSubscriptions({ shared = false, personas, className = '', ...props }) {
+function SharedEditor({ target, personas }) {
+  const state = usePersonaMembership(target);
+  return <MembershipEditor target={target} personas={personas} state={state} />;
+}
+
+export function PersonaSubscriptions({ shared = false, personas, personalState, className = '', ...props }) {
   const [catalog, setCatalog] = useState(null);
   const [target, setTarget] = useState('');
   const [error, setError] = useState(null);
@@ -98,13 +119,14 @@ export function PersonaSubscriptions({ shared = false, personas, className = '',
   const choices = shared ? catalog?.personas : personas;
   return <section className={`space-y-4 border border-border bg-surface p-5 ${className}`} {...props}>
     <h2 className="font-display text-lg font-bold">{shared ? 'Shared persona subscriptions' : 'My persona subscriptions'}</h2>
-    <p className="text-sm text-muted">{shared ? `Project and namespace subscriptions are review defaults, not enforced policies. Namespace defaults apply to descendant repositories. ${contributorNotice}` : 'Automatically include these reviewers in analyses you start, including combined group reviews. Subscribing does not start a run.'}</p>
+    <p className="max-w-prose text-sm text-muted">{shared ? 'Choose where reviewers apply. Namespace subscriptions also apply to projects underneath them.' : 'These personas join reviews you start. You can skip them for a single run without unsubscribing.'}</p>
+    {shared ? <details className="text-sm text-muted"><summary className="cursor-pointer text-fg">Who controls these policies?</summary><p className="mt-2 max-w-prose">{contributorNotice}</p></details> : null}
     {error ? <ErrorState title="Could not load subscription options" error={error} onRetry={() => { setError(null); setReload(reload + 1); }} /> : null}
     {!choices && !error ? <LoadingState label="Loading subscription options" /> : null}
-    {catalog && shared ? <select aria-label="Project or namespace" className={selectClass} value={target} onChange={(e) => setTarget(e.target.value)}>
+    {catalog && shared ? <label className="grid gap-1 text-sm font-medium">Project or namespace<select className={selectClass} value={target} onChange={(e) => setTarget(e.target.value)}>
       <option value="">{catalog.targets.length ? 'Select project or namespace' : 'No synchronized targets'}</option>
-      {catalog.targets.map(({ key, path, kind }) => <option value={key} key={key}>{path} · {kind} · {key}</option>)}
-    </select> : null}
-    {choices && (!shared || target) ? <MembershipEditor key={target} target={target} personas={choices} /> : null}
+      {catalog.targets.map(({ key, path, kind }) => <option value={key} key={key}>{path} · {kind} · {key.split(':')[0]}</option>)}
+    </select></label> : null}
+    {choices && (shared ? target && <SharedEditor key={target} target={target} personas={choices} /> : <MembershipEditor personas={choices} state={personalState} />)}
   </section>;
 }
