@@ -37,6 +37,7 @@ import { parseChangeRequestId } from '@/lib/contracts';
 import { matchChangeRequestUrl, providerForUrl, providerLabel } from '@/lib/change-request-url.mjs';
 import { executionBlocker, pickDefaultExecution } from '@/lib/execution-options.mjs';
 import { groupStartHistoryHref, historyRunHref, runPersonaIds } from '@/lib/analysis-navigation.mjs';
+import { subscribedPassCounts } from '@/lib/persona-picker.mjs';
 import { useUser } from '@/components/layout/AppLayout';
 import { loadRunPage, mergeRunHistory } from '@/lib/run-history.mjs';
 import { changeReference } from '@/lib/setup-guide.mjs';
@@ -655,10 +656,13 @@ function AnalyzeContent() {
   const stepBlocked = (key) => (key === 'target' && !selectedTarget) || (key === 'configure' && !executionReady);
   const executionMissing = showStepIssues && !executionReady;
   const displayedPreview = preview || (previewState?.targetId === targetId && previewState?.selection);
-  const previewPanel = displayedPreview ? <PersonaPasses selection={displayedPreview} updating={!preview} members={scope === 'group' ? group?.members.map((entry) => entry.mergeRequest) : [mergeRequest]} onToggle={(id) => {
+  const subscribedPasses = subscribedPassCounts(displayedPreview);
+  function toggleSubscription(id) {
     setExcludedIds((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
-  }} /> : currentPreview?.error ? <ErrorState title="Could not preview reviewers" error={currentPreview.error}
+  }
+  const previewStatus = currentPreview?.error ? <ErrorState title="Could not preview reviewers" error={currentPreview.error}
     onRetry={() => { setPreviewState(null); setPreviewAttempt((n) => n + 1); }} /> : <LoadingState label="Resolving review personas" />;
+  const previewPanel = displayedPreview ? <PersonaPasses selection={displayedPreview} updating={!preview} members={scope === 'group' ? group?.members.map((entry) => entry.mergeRequest) : [mergeRequest]} onToggle={toggleSubscription} /> : previewStatus;
 
   function goToStep(target) {
     const destination = Math.max(1, Math.min(maxStep, target));
@@ -773,10 +777,9 @@ function AnalyzeContent() {
 
           {stepKey === 'configure' ? <Step number="3" icon={LockKeyhole} title="Configure the review" description="Pick personas, the AI model, and reviewers. All optional except the model.">
             <div className="grid gap-4">
-              {previewPanel}
-              <details className="border border-border bg-surface-2 p-4">
-                <summary className="cursor-pointer font-display font-semibold text-fg">Add reviewers manually <span className="ml-2 font-mono text-xs text-muted">{selectedPersonaIds.size}/3 selected</span></summary>
-                <p className="my-3 text-sm text-muted">Manual picks apply to every pass. Subscriptions don’t use these slots.</p>
+              <section className="border border-border bg-surface-2 p-4">
+                <h3 className="flex items-center gap-2 font-display font-bold text-fg"><LockKeyhole className="h-4 w-4 text-accent" aria-hidden="true" />Review personas</h3>
+                <p className="my-3 text-sm text-muted">{selectedPersonaIds.size}/3 manual picks. Subscribed personas are preselected; deselect one to skip it for this run.</p>
             {reusedRunId ? <p className="mb-3 border border-accent bg-[var(--accent-soft)] p-2.5 font-mono text-[10px] text-accent-ink">Prefilled from run {reusedRunId}</p> : null}
             {!personas && !personaError ? <LoadingState label="Loading review personas" /> : null}
             {personaError ? <ErrorState title="Could not load review personas" error={personaError} /> : null}
@@ -793,12 +796,34 @@ function AnalyzeContent() {
                 ))}
               </div> : null}
               {visiblePersonas.length ? <div className="grid gap-2 sm:grid-cols-2">{visiblePersonas.map((persona) => {
-                const selected = selectedPersonaIds.has(persona.id);
-                const disabled = !selected && selectedPersonaIds.size >= 3;
-                return <button key={persona.id} type="button" disabled={disabled} onClick={() => togglePersona(persona.id)} className={`flex items-start gap-3 border p-3 text-left transition-colors disabled:opacity-40 ${selected ? 'border-accent bg-[var(--accent-soft)]' : 'border-border bg-surface-2 hover:border-accent'}`} aria-pressed={selected}><span className="grid h-9 w-9 shrink-0 place-items-center bg-fg font-display font-bold text-surface">{persona.name[0]}</span><span className="min-w-0 flex-1"><span className="flex items-center gap-2 text-sm font-semibold text-fg">{persona.name}{persona.status === 'DRAFT' ? <Badge variant="warning">Draft</Badge> : null}</span><span className="mt-1 block text-xs leading-5 text-muted">{persona.summary}</span></span>{selected ? <Badge variant="success">Selected</Badge> : null}</button>;
+                const manual = selectedPersonaIds.has(persona.id);
+                const passes = subscribedPasses.get(persona.id) || 0;
+                const selected = manual || (passes > 0 && !excludedIds.includes(persona.id));
+                const disabled = !manual && (!displayedPreview || (!passes && selectedPersonaIds.size >= 3));
+                return <div key={persona.id} className={`border ${selected ? 'border-accent bg-[var(--accent-soft)]' : 'border-border bg-surface-2'}`}>
+                  <button type="button" disabled={disabled} aria-pressed={selected} onClick={() => {
+                    if (manual || !passes) togglePersona(persona.id);
+                    if (passes && manual) setExcludedIds(previous => [...new Set([...previous, persona.id])]);
+                    else if (passes) toggleSubscription(persona.id);
+                  }} className="flex w-full items-start gap-3 p-3 text-left hover:bg-[var(--ink-wash)] disabled:opacity-50">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center bg-fg font-display font-bold text-surface">{persona.name[0]}</span>
+                    <span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-fg">{persona.name}
+                      {persona.status === 'DRAFT' && <Badge variant="warning">Draft</Badge>}
+                      {passes > 0 && <Badge variant={selected ? 'success' : 'default'}>Subscribed</Badge>}
+                      {manual && <Badge variant="success">Selected</Badge>}
+                      {passes > 0 && !selected && <Badge>Skipped</Badge>}
+                    </span><span className="mt-1 block text-xs leading-5 text-muted">{persona.summary}</span></span>
+                  </button>
+                  {scope === 'group' && passes > 0 && passes < displayedPreview.passes.length && !manual && <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border px-3 py-1 text-xs text-muted">
+                    Subscribed in {passes} of {displayedPreview.passes.length} passes
+                    <Button size="xs" variant="link" disabled={selectedPersonaIds.size >= 3} onClick={() => togglePersona(persona.id)}>Pick for all passes</Button>
+                  </div>}
+                </div>;
               })}</div> : <p className="text-sm text-muted">{personaQuery.trim() ? `No personas match “${personaQuery.trim()}”.` : 'No personas available to add.'}</p>}
             </> : null}
-              </details>
+                {!displayedPreview && previewStatus}
+                {displayedPreview?.violations.map(message => <p role="alert" key={message} className="mt-2 text-sm text-bad">{message}</p>)}
+              </section>
               <div ref={executionPanelRef} className={`border bg-surface-2 p-4 ${executionMissing ? 'border-bad' : 'border-border'}`}>
                 <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-fg"><Cpu className="h-4 w-4 text-accent" aria-hidden="true" />AI execution</h3>
             <div className="flex items-center justify-end">
