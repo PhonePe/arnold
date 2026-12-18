@@ -23,6 +23,7 @@ import {
   mapDiscussionResponse,
   mapEnrichedQueueResponse,
   mapMergeRequestGroupCollectionResponse,
+  mapMergeRequestGroupResponse,
   mapMergeRequestResponse,
   mapMergeRequestReviewResponse,
   mapNotificationPageResponse,
@@ -453,6 +454,11 @@ export async function startAnalysis(analysis) {
   }));
 }
 
+export function previewPersonas(groupId, body, options = {}) {
+  const path = groupId ? `/merge-request-groups/v1/${encodeURIComponent(groupId)}/analyses` : '/analyses/v1';
+  return request(`${path}/preview`, { ...options, method: 'POST', body: jsonBody(body) });
+}
+
 export function startGroupAnalysis(groupId, context) {
   return request(`/merge-request-groups/v1/${encodeURIComponent(groupId)}/analyses`, {
     method: 'POST', body: jsonBody(context), gitLabAuthorization: true,
@@ -511,6 +517,25 @@ export async function fetchHistoryRun({ runId, changeRequestId }, { signal } = {
 
 export async function fetchPersonas(options = {}) {
   return mapPersonaListResponse(await request('/personas/v1', options));
+}
+
+const subscriptions = '/persona-subscriptions/v1';
+const subscriptionPath = (target) => target ? `${subscriptions}/shared/${encodeURIComponent(target)}` : `${subscriptions}/mine`;
+
+export function fetchSubscriptionTargets(options) {
+  return request(`${subscriptions}/targets`, options);
+}
+
+export function fetchSubscriptions(target, options) {
+  return request(subscriptionPath(target), options);
+}
+
+export function changeSubscription(target, personaId, add) {
+  return request(`${subscriptionPath(target)}/${encodeURIComponent(personaId)}`, { method: add ? 'PUT' : 'DELETE' });
+}
+
+export function fetchSubscriberCounts(personaId) {
+  return request(`${subscriptions}/counts/${encodeURIComponent(personaId)}`);
 }
 
 function rangeQuery({ from, to } = {}) {

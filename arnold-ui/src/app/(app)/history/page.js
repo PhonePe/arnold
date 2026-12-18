@@ -31,7 +31,7 @@ import { AnalysisFindings } from '@/components/composite/AnalysisFindings';
 import { AnalysisRunDetail } from '@/components/composite/AnalysisRunDetail';
 import { GroupAnalysisDetail } from '@/components/composite/GroupAnalysisDetail';
 import { parseChangeRequestId } from '@/lib/contracts';
-import { analysisHref, defaultHistoryInvoker, historyRunHref, reviewHrefFromChangeRequestId } from '@/lib/analysis-navigation.mjs';
+import { defaultHistoryInvoker, historyRunHref, reuseAnalysisHref, reviewHrefFromChangeRequestId } from '@/lib/analysis-navigation.mjs';
 import { advanceHistoryPage, detailRetryDelay, historyPageCursor, historyPageCursors, loadRunPages, mergeRunHistory, recentPageGap, sameRecentPage } from '@/lib/run-history.mjs';
 import { useUser } from '@/components/layout/AppLayout';
 
@@ -359,11 +359,7 @@ function HistoryContent() {
           ) : null}
           {selectedIsGroup ? <GroupAnalysisDetail key={selectedRun.runId} run={selectedGroupDetail}
             detailError={currentDetailError}
-            onRefresh={(run) => setRuns((current) => mergeRunHistory(current, [run]))} /> : selectedRun ? <RunDetail run={selectedRun} detailError={currentDetailError} onRunAgain={() => router.push(analysisHref(
-            selectedRun.changeRequestId,
-            selectedRun.reviewPersonas.map((persona) => persona.id),
-            selectedRun.execution,
-          ))} onOpenReview={() => {
+            onRefresh={(run) => setRuns((current) => mergeRunHistory(current, [run]))} /> : selectedRun ? <RunDetail run={selectedRun} detailError={currentDetailError} onRunAgain={() => router.push(reuseAnalysisHref(selectedRun))} onOpenReview={() => {
             router.push(reviewHrefFromChangeRequestId(selectedRun.changeRequestId, selectedRun.runId));
           }} /> : null}
           <section className="flex min-h-0 flex-col border border-border bg-surface lg:overflow-hidden">
@@ -451,6 +447,7 @@ function RunDetail({ run, detailError, onOpenReview, onRunAgain }) {
       progressValue={publishedFindings}
       progressMax={run.findings.length}
       personas={run.reviewPersonas}
+      selection={run.personaSelection}
       usage={run.usage}
       metadata={[
         ['Type', 'Single MR'],
@@ -459,14 +456,14 @@ function RunDetail({ run, detailError, onOpenReview, onRunAgain }) {
         ['Harness', run.execution?.harness || 'Deployment default'],
         ['Model', run.execution?.model || 'Deployment default'],
         ['Scope', '1 MR'],
-        ['Personas', `${run.completedPersonas}/${run.personaIds.length} completed`],
+        ['Workflows', `${run.completedPersonas}/${run.personaIds.length} completed`],
         ['Review state', run.reviewState.replaceAll('_', ' ')],
         ['Started', new Date(run.createdAt).toLocaleString()],
         ['Updated', new Date(run.updatedAt).toLocaleString()],
       ]}
       actions={<>
         <Button className="w-full" variant={complete ? 'primary' : 'secondary'} onClick={onOpenReview}>{complete ? 'Open review' : <><RefreshCw className="h-4 w-4" aria-hidden="true" />View live review</>}</Button>
-        {complete ? <Button className="w-full" variant="secondary" onClick={onRunAgain}><Play className="h-4 w-4" aria-hidden="true" />{state.label === 'Failed' ? 'Retry analysis' : 'Run analysis again'}</Button> : null}
+        {complete ? <Button className="w-full" variant="secondary" onClick={onRunAgain}><Play className="h-4 w-4" aria-hidden="true" />Reuse settings</Button> : null}
       </>}
     >
       {run.outcomeDetail ? <p className={`mt-4 border border-border bg-surface-2 p-3 text-sm leading-5 ${state.variant === 'error' ? 'text-bad' : 'text-muted'}`}>{run.outcomeDetail}</p> : null}

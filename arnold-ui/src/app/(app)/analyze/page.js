@@ -16,13 +16,14 @@
  * limitations under the License.
  */
 
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Cpu, FileText, GitPullRequest, Layers3, LockKeyhole, RotateCcw, Search, Users, X } from 'lucide-react';
 import { ExecutionPicker } from '@/components/composite/ExecutionPicker';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { GroupComposer } from '@/components/composite/GroupComposer';
+import { PersonaPasses } from '@/components/composite/PersonaPasses';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Input } from '@/components/ui/Input';
 import { Label } from '@/components/ui/Label';
@@ -31,7 +32,7 @@ import { Markdown } from '@/components/ui/Markdown';
 import { Overline } from '@/components/ui/Overline';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { UnavailableState } from '@/components/ui/UnavailableState';
-import { addMergeRequestReviewer, fetchAnalysis, fetchAnalysisExecutionOptions, fetchMergeRequest, fetchMergeRequestGroup, fetchMergeRequestGroups, fetchPersonas, fetchTargetAnalysisRuns, removeMergeRequestReviewer, resolveMergeRequest, searchMergeRequestReviewers, startAnalysis, startGroupAnalysis } from '@/lib/api';
+import { addMergeRequestReviewer, fetchAnalysis, fetchAnalysisExecutionOptions, fetchMergeRequest, fetchMergeRequestGroup, fetchMergeRequestGroups, fetchPersonas, fetchTargetAnalysisRuns, previewPersonas, removeMergeRequestReviewer, resolveMergeRequest, searchMergeRequestReviewers, startAnalysis, startGroupAnalysis } from '@/lib/api';
 import { parseChangeRequestId } from '@/lib/contracts';
 import { matchChangeRequestUrl, providerForUrl, providerLabel } from '@/lib/change-request-url.mjs';
 import { executionBlocker, pickDefaultExecution } from '@/lib/execution-options.mjs';
@@ -209,6 +210,27 @@ function AnalyzeContent() {
   const [selectedPersonaIds, setSelectedPersonaIds] = useState(() => new Set(
     (searchParams.get('personas') || '').split(',').filter(Boolean).slice(0, 3),
   ));
+  const [excludedIds, setExcludedIds] = useState(() => (searchParams.get('excluded') || '').split(',').filter(Boolean));
+  const [previewState, setPreviewState] = useState(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  const previewEnabled = !runId && step >= 3 && Boolean(targetId);
+  const selectionBody = useMemo(() => ({
+    ...(scope === 'single' && { mergeRequestId: targetId, personaIds: [IMPROVE_PERSONA] }),
+    reviewPersonaIds: [...selectedPersonaIds], excludedReviewPersonaIds: excludedIds,
+  }), [scope, targetId, selectedPersonaIds, excludedIds]);
+  const currentPreview = previewState?.body === selectionBody ? previewState : null;
+  const preview = currentPreview?.selection;
+  const previewReady = Boolean(preview?.selectionDigest && !preview.violations.length);
+  useEffect(() => {
+    if (!previewEnabled) return;
+    const controller = new AbortController();
+    previewPersonas(scope === 'group' ? targetId : null, selectionBody, { signal: controller.signal }).then((selection) => {
+      if (!controller.signal.aborted) setPreviewState({ body: selectionBody, selection });
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setPreviewState({ body: selectionBody, error: failure });
+    });
+    return () => controller.abort();
+  }, [scope, targetId, selectionBody, previewAttempt, previewEnabled]);
 
   // Keeps the in-progress form across reloads (e.g. after fixing the Copilot connection) for this tab only.
   const draftKey = `arnold:analyze-draft:${initialMergeRequestId || initialGroupId || 'new'}`;
@@ -234,7 +256,8 @@ function AnalyzeContent() {
       harness: searchParams.get('harness') || draft.harness || previous.harness,
       model: searchParams.get('model') || draft.model || previous.model,
     }));
-    if (Array.isArray(draft.personaIds) && !searchParams.get('personas')) setSelectedPersonaIds(new Set(draft.personaIds.slice(0, 3)));
+    if (Array.isArray(draft.personaIds) && !searchParams.has('personas')) setSelectedPersonaIds(new Set(draft.personaIds.slice(0, 3)));
+    if (Array.isArray(draft.excludedIds) && !searchParams.has('excluded')) setExcludedIds(draft.excludedIds);
     if (draft.reusedRunId) setReusedRunId(draft.reusedRunId);
     if (Number.isInteger(draft.step) && (initialMergeRequestId || initialGroupId || draft.groupId)) setStep(draft.step);
   }, [draftKey, initialRunId, initialGroupId, initialMergeRequestId, searchParams]);
@@ -247,12 +270,12 @@ function AnalyzeContent() {
       previousDraftKey.current = draftKey;
       window.sessionStorage.setItem(draftKey, JSON.stringify({
         step, scope, groupId, contextLinks, reviewContext, rfcInput, jiraInput, harness, model,
-        personaIds: [...selectedPersonaIds], reusedRunId,
+        personaIds: [...selectedPersonaIds], excludedIds, reusedRunId,
       }));
     } catch {
       // Storage can be unavailable (private mode, quota); the form still works without persistence.
     }
-  }, [draftKey, runId, step, scope, groupId, contextLinks, reviewContext, rfcInput, jiraInput, harness, model, selectedPersonaIds, reusedRunId]);
+  }, [draftKey, runId, step, scope, groupId, contextLinks, reviewContext, rfcInput, jiraInput, harness, model, selectedPersonaIds, excludedIds, reusedRunId]);
 
   function clearDraft() {
     try {
@@ -276,6 +299,7 @@ function AnalyzeContent() {
       }).catch((nextError) => !controller.signal.aborted && setGroupError(nextError));
       return () => controller.abort();
     }
+    if (groups) return;
     fetchMergeRequestGroups({ signal: controller.signal }).then((result) => {
       setGroups(result.groups);
       setGroupError(null);
@@ -288,7 +312,6 @@ function AnalyzeContent() {
     const controller = new AbortController();
     fetchPersonas({ signal: controller.signal }).then((items) => {
       setPersonas(items);
-      setSelectedPersonaIds((current) => new Set([...current].filter((id) => items.some((persona) => persona.id === id))));
     }).catch((nextError) => !controller.signal.aborted && setPersonaError(nextError));
     return () => controller.abort();
   }, [runId]);
@@ -450,37 +473,37 @@ function AnalyzeContent() {
   }
 
   async function start() {
-    if (!executionReady || closedState) return;
+    if (!executionReady || closedState || !previewReady) return;
     setStatus('starting');
     setError(null);
     try {
+      const request = {
+        ...selectionBody, selectionDigest: preview.selectionDigest,
+        rfcUrl: contextLinks.find((item) => item.type === 'rfc')?.value || null,
+        jiraTickets: contextLinks.filter((item) => item.type === 'jira').map((item) => item.value),
+        reviewContext: reviewContext.trim() || null,
+        execution: { harness, model },
+      };
       if (scope === 'group') {
-        const run = await startGroupAnalysis(groupId, {
-          rfcUrl: contextLinks.find((item) => item.type === 'rfc')?.value || null,
-          jiraTickets: contextLinks.filter((item) => item.type === 'jira').map((item) => item.value),
-          reviewContext: reviewContext.trim() || null,
-          reviewPersonaIds: [...selectedPersonaIds],
-          execution: { harness, model },
-        });
+        const run = await startGroupAnalysis(groupId, request);
         clearDraft();
         router.replace(groupStartHistoryHref(run, currentUser?.id));
         return;
       }
-      const nextAnalysis = await startAnalysis({
-        mergeRequestId: mergeRequest.id,
-        personaIds: [IMPROVE_PERSONA],
-        rfcUrl: contextLinks.find((item) => item.type === 'rfc')?.value || null,
-        jiraTickets: contextLinks.filter((item) => item.type === 'jira').map((item) => item.value),
-        reviewContext: reviewContext.trim() || null,
-        reviewPersonaIds: [...selectedPersonaIds],
-          execution: { harness, model },
-      });
+      const nextAnalysis = await startAnalysis(request);
       setAnalysis(nextAnalysis);
       setRunId(nextAnalysis.runId);
       setStatus(['completed', 'failed'].includes(nextAnalysis.runStatus) ? 'completed' : 'polling');
       clearDraft();
-      router.replace(historyRunHref(nextAnalysis.runId, true));
+      router.replace(historyRunHref(nextAnalysis.runId, nextAnalysis.invokedBy === currentUser?.id));
     } catch (nextError) {
+      const refreshed = nextError.details?.details?.preview;
+      if (refreshed) {
+        setPreviewState({ body: selectionBody, selection: refreshed });
+        setError(new Error('The reviewer selection changed. Review the refreshed preview and confirm again.'));
+        setStatus('start-error');
+        return;
+      }
       setError(nextError);
       setStatus('start-error');
     }
@@ -555,6 +578,7 @@ function AnalyzeContent() {
 
   function reuseRun(run) {
     setSelectedPersonaIds(new Set(runPersonaIds(run)));
+    setExcludedIds(run.personaSelection?.excludedReviewPersonaIds || []);
     if (run.execution?.model) {
       const previous = { harness: run.execution.harness || harness, model: run.execution.model };
       setExecution(executionOptions ? pickDefaultExecution(executionOptions, previous) : previous);
@@ -565,6 +589,7 @@ function AnalyzeContent() {
 
   function startFresh() {
     setSelectedPersonaIds(new Set());
+    setExcludedIds([]);
     setReusedRunId(null);
     setStep(2);
   }
@@ -629,6 +654,10 @@ function AnalyzeContent() {
   const stepKey = stepOrder[currentStep - 1];
   const stepBlocked = (key) => (key === 'target' && !selectedTarget) || (key === 'configure' && !executionReady);
   const executionMissing = showStepIssues && !executionReady;
+  const previewPanel = preview ? <PersonaPasses selection={preview} members={scope === 'group' ? group?.members.map((entry) => entry.mergeRequest) : [mergeRequest]} onToggle={(id) => {
+    setExcludedIds((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
+  }} /> : currentPreview?.error ? <ErrorState title="Could not preview reviewers" error={currentPreview.error}
+    onRetry={() => { setPreviewState(null); setPreviewAttempt((n) => n + 1); }} /> : <LoadingState label="Resolving review personas" />;
 
   function goToStep(target) {
     const destination = Math.max(1, Math.min(maxStep, target));
@@ -744,7 +773,7 @@ function AnalyzeContent() {
           {stepKey === 'configure' ? <Step number="3" icon={LockKeyhole} title="Configure the review" description="Pick personas, the AI model, and reviewers. All optional except the model.">
             <div className="grid gap-4">
               <div className="border border-border bg-surface-2 p-4">
-                <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-fg"><LockKeyhole className="h-4 w-4 text-accent" aria-hidden="true" />Review personas</h3>
+                <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-fg"><LockKeyhole className="h-4 w-4 text-accent" aria-hidden="true" />Manual review personas</h3>
             {reusedRunId ? <p className="mb-3 border border-accent bg-[var(--accent-soft)] p-2.5 font-mono text-[10px] text-accent-ink">Prefilled from run {reusedRunId}</p> : null}
             {!personas && !personaError ? <LoadingState label="Loading review personas" /> : null}
             {personaError ? <ErrorState title="Could not load review personas" error={personaError} /> : null}
@@ -765,10 +794,11 @@ function AnalyzeContent() {
                 const disabled = !selected && selectedPersonaIds.size >= 3;
                 return <button key={persona.id} type="button" disabled={disabled} onClick={() => togglePersona(persona.id)} className={`flex items-start gap-3 border p-3 text-left transition-colors disabled:opacity-40 ${selected ? 'border-accent bg-[var(--accent-soft)]' : 'border-border bg-surface-2 hover:border-accent'}`} aria-pressed={selected}><span className="grid h-9 w-9 shrink-0 place-items-center bg-fg font-display font-bold text-surface">{persona.name[0]}</span><span className="min-w-0 flex-1"><span className="flex items-center gap-2 text-sm font-semibold text-fg">{persona.name}{persona.status === 'DRAFT' ? <Badge variant="warning">Draft</Badge> : null}</span><span className="mt-1 block text-xs leading-5 text-muted">{persona.summary}</span></span>{selected ? <Badge variant="success">Selected</Badge> : null}</button>;
               })}</div> : <p className="text-sm text-muted">No personas match “{personaQuery.trim()}”.</p>}
-              <p className="mt-3 font-mono text-[10px] text-muted">{selectedPersonaIds.size}/3 selected · no selection runs standard Improve</p>
+              <p className="mt-3 font-mono text-[10px] text-muted">{selectedPersonaIds.size}/3 manual picks · automatic reviewers do not use these slots. A manual pick applies to every pass, even if skipped automatically.</p>
             </> : null}
               </div>
 
+              {previewPanel}
               <div ref={executionPanelRef} className={`border bg-surface-2 p-4 ${executionMissing ? 'border-bad' : 'border-border'}`}>
                 <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-fg"><Cpu className="h-4 w-4 text-accent" aria-hidden="true" />AI execution</h3>
             <div className="flex items-center justify-end">
@@ -827,10 +857,9 @@ function AnalyzeContent() {
                 <div className="py-3"><dt className="font-mono text-xs text-muted">RFC</dt><dd className="mt-1 text-sm font-semibold text-fg">{contextLinks.some((item) => item.type === 'rfc') ? <a className="break-all font-mono text-xs text-accent-ink underline" href={contextLinks.find((item) => item.type === 'rfc').value} target="_blank" rel="noreferrer">{contextLinks.find((item) => item.type === 'rfc').value}</a> : <span className="text-muted">Not attached</span>}</dd></div>
                 <div className="py-3"><dt className="font-mono text-xs text-muted">Jira tickets</dt><dd className="mt-1 text-sm font-semibold text-fg">{contextLinks.some((item) => item.type === 'jira') ? <div className="flex flex-wrap gap-1.5">{contextLinks.filter((item) => item.type === 'jira').map((item) => <span key={item.value} className="border border-border bg-surface-2 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-fg">{item.value}</span>)}</div> : <span className="text-muted">None attached</span>}</dd></div>
                 <div className="py-3"><dt className="font-mono text-xs text-muted">Notes</dt><dd className="mt-1 text-sm font-semibold text-fg">{reviewContext.trim() ? <p className="line-clamp-3 whitespace-pre-wrap text-xs leading-5 text-muted">{reviewContext.trim()}</p> : <span className="text-muted">—</span>}</dd></div>
-                <div className="py-3"><dt className="font-mono text-xs text-muted">Personas</dt><dd className="mt-1 text-sm font-semibold text-fg">{selectedPersonaIds.size ? <div className="flex flex-wrap gap-1.5">{[...selectedPersonaIds].map((id) => <span key={id} className="inline-flex items-center gap-1.5 border border-border bg-surface-2 px-2 py-0.5 text-xs font-semibold text-fg"><span className="grid h-5 w-5 place-items-center bg-fg font-display text-[10px] font-bold text-surface">{(personas?.find((persona) => persona.id === id)?.name || id)[0]}</span>{personas?.find((persona) => persona.id === id)?.name || id}</span>)}</div> : 'Standard Improve'}</dd></div>
                 {scope === 'single' ? <div className="py-3"><dt className="font-mono text-xs text-muted">Reviewers</dt><dd className="mt-1 text-sm font-semibold text-fg">{mergeRequest ? reviewers.length ? <div className="flex flex-wrap gap-1.5">{reviewers.map((reviewer) => <span key={reviewer.id} className="border border-border bg-surface-2 px-2 py-0.5 text-xs font-semibold text-fg">{reviewer.name}</span>)}</div> : `None assigned on ${providerName}` : '—'}</dd></div> : null}
-                <div className="flex items-center justify-between gap-4 py-3"><dt className="font-mono text-xs text-muted">Status</dt><dd><Badge variant={selectedTarget ? 'success' : 'warning'}>{selectedTarget ? 'Ready' : 'Select scope'}</Badge></dd></div>
               </dl>
+              {previewPanel}
               <p className="mt-4 font-mono text-[10px] leading-4 text-muted">{scope === 'group' ? 'All member reviews and the combined review finish before findings are posted to each merge request or pull request.' : `Improve starts immediately and posts progress and suggestions directly on the ${providerName} ${mergeRequest?.provider === 'GITHUB' ? 'pull request' : 'merge request'}.`}</p>
               {closedState ? <p className="mt-4 text-sm text-bad" role="alert">This change request is {closedState}. Analysis can only start on open change requests.</p> : null}
               {status === 'start-error' ? <ErrorState className="mt-4" title="Could not start analysis" error={startErrorMessage(error)} action={runningRunId(error) ? <a className="mt-3 inline-block text-sm text-accent-ink hover:underline" href={historyRunHref(runningRunId(error))}>View running analysis</a> : null} /> : null}
@@ -842,7 +871,7 @@ function AnalyzeContent() {
             {stepKey !== 'summary' ? <Button onClick={() => goToStep(currentStep + 1)} disabled={currentStep === 1 && !selectedTarget}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button> : (
               <div className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => router.push('/queue')}>Cancel</Button>
-                <Button size="lg" onClick={start} disabled={!executionReady || !selectedTarget || Boolean(closedState) || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
+                <Button size="lg" onClick={start} disabled={!previewReady || !executionReady || !selectedTarget || Boolean(closedState) || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
               </div>
             )}
           </div>
