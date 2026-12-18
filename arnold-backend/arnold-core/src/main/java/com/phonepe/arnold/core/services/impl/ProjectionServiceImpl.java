@@ -213,8 +213,10 @@ public class ProjectionServiceImpl implements ProjectionService {
         final var findings = result.findings() == null ? List.<GroupAnalysisResponse.Finding>of() : result.findings();
         final var terminal = !"queued".equals(result.runStatus()) && !"running".equals(result.runStatus());
         final var usage = TokenUsage.merge(run.usageByExecution().values());
-        final var combined = run.reviewPersonas().stream().map(GroupAnalysisResponse.Persona::id).toList();
         final var selection = result.personaSelection();
+        final var combined = selection == null ? run.reviewPersonas().stream().map(GroupAnalysisResponse.Persona::id).toList()
+                : selection.passes().stream().filter(p -> "combined".equals(p.passId())).findFirst()
+                    .orElseThrow().effectiveIds();
         final var manual = sourceIds(selection, combined, true);
         final var automatic = sourceIds(selection, combined, false);
         final var members = selection == null
