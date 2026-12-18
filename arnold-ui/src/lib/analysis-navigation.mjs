@@ -26,7 +26,7 @@ export function reviewHrefFromChangeRequestId(changeRequestId, runId) {
 
 export function analysisHref(changeRequestId, personaIds = [], execution = null) {
   const params = new URLSearchParams({ mergeRequestId: changeRequestId });
-  const personas = personaIds.filter(Boolean).slice(0, 3);
+  const personas = personaIds.filter(Boolean);
   if (personas.length) params.set('personas', personas.join(','));
   if (execution?.harness) params.set('harness', execution.harness);
   if (execution?.model) params.set('model', execution.model);
@@ -66,7 +66,7 @@ export function analysisEntry(reviewState, changeRequestId) {
 export function runPersonaIds(run) {
   if (run.personaSelection) return run.personaSelection.manualReviewPersonaIds;
   const ids = run.reviewPersonas?.length ? run.reviewPersonas.map((persona) => persona.id) : run.personaIds || [];
-  return ids.filter((id) => id !== 'improve').slice(0, 3);
+  return ids.filter((id) => id !== 'improve');
 }
 
 export function reuseAnalysisHref(run) {

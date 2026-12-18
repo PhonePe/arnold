@@ -197,27 +197,6 @@ class PersonaServiceImplCoverageTest {
         verify(store, never()).delete("live");
     }
 
-    @Test
-    void testResolveForAnalysis_shouldSnapshotPersonas_whenIdsValid() {
-        when(store.get("netra")).thenReturn(Optional.of(builtIn("netra", PersonaStatus.PUBLISHED)));
-        when(store.get("hayai")).thenReturn(Optional.of(builtIn("hayai", PersonaStatus.PUBLISHED)));
-        assertTrue(service.resolveForAnalysis("user-1", null).isEmpty());
-        assertTrue(service.resolveForAnalysis("user-1", List.of()).isEmpty());
-
-        final var snapshots = service.resolveForAnalysis("user-1", List.of("netra", "hayai"));
-
-        assertEquals(List.of("netra", "hayai"), snapshots.stream().map(snapshot -> snapshot.id()).toList());
-        assertEquals(1, snapshots.get(0).version());
-    }
-
-    @Test
-    void testResolveForAnalysis_shouldRejectDuplicatesAndMoreThanThree() {
-        assertCode(ArnoldErrorCode.WRONG_INPUT_ERROR,
-                () -> service.resolveForAnalysis("user-1", List.of("netra", "netra")));
-        assertCode(ArnoldErrorCode.WRONG_INPUT_ERROR,
-                () -> service.resolveForAnalysis("user-1", List.of("netra", "hayai", "kozo", "shinrai")));
-    }
-
     private ArnoldErrorCode createWith(final PersonaPolicy policy, final List<String> contributors) {
         return createError(policy, contributors).getErrorCode();
     }

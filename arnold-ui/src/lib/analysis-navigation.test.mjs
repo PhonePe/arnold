@@ -64,7 +64,7 @@ test('new analysis redirects default to the signed-in user without changing ordi
 
 test('extracts reusable persona ids without the improve baseline', () => {
   assert.deepEqual(runPersonaIds({ personaIds: ['improve'] }), []);
-  assert.deepEqual(runPersonaIds({ personaIds: ['improve', 'security', 'a', 'b', 'c'] }), ['security', 'a', 'b']);
+  assert.deepEqual(runPersonaIds({ personaIds: ['improve', 'security', 'a', 'b', 'c'] }), ['security', 'a', 'b', 'c']);
   assert.deepEqual(runPersonaIds({ reviewPersonas: [{ id: 'reliability', name: 'R', version: 1 }] }), ['reliability']);
 });
 

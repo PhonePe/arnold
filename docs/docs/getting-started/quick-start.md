@@ -78,7 +78,7 @@ Then open **Settings → Connected accounts** and connect GitHub or GitLab.
 
 1. Click **Run Analysis**, paste a pull request or merge request URL, and click **Fetch details**.
 2. Optionally add an RFC link, Jira tickets or extra context.
-3. Pick up to three review personas, a harness and a model.
+3. Pick review personas (up to three by default), a harness and a model.
 4. Start. Follow progress in **Analysis History**. Findings appear as inline comments on the PR/MR and in the
    Arnold review workspace.
 

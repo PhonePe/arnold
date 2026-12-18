@@ -96,6 +96,21 @@ public class PersonaSelectionResolverTest {
     }
 
     @Test
+    void testResolve_shouldApplyConfiguredManualLimitToSingleAndGroupSelections() {
+        config.getPersonaSubscriptions().setMaxManualPicks(4);
+        config.setRunner(new RunnerConfiguration());
+        config.getRunner().setSupportsResolvedPersonas(true);
+        when(personas.get(eq("u"), anyString())).thenAnswer(call -> persona(call.getArgument(1), 1));
+        for (boolean group : List.of(false, true)) {
+            final var records = List.of(change("a"));
+            final var fits = resolver.resolve("u", records, group, List.of("a", "b", "c", "d"), null).selection();
+            assertEquals(4, fits.manualPickLimit());
+            assertTrue(fits.violations().isEmpty());
+            assertThrows(ArnoldError.class, () -> resolver.resolve("u", records, group, List.of("a", "b", "c", "d", "e"), null));
+        }
+    }
+
+    @Test
     void testResolve_shouldEnforceInclusivePassAndGroupLimitsIndependentlyOfManualSlots() {
         final var runner = new RunnerConfiguration();
         runner.setSupportsResolvedPersonas(true);

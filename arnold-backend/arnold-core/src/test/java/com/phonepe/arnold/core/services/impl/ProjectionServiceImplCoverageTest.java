@@ -169,7 +169,7 @@ class ProjectionServiceImplCoverageTest {
         final var skipped = new PersonaSelection.Reviewer("docs", "Docs", 1, List.of("namespace:1"), true);
         final var selection = new PersonaSelection(List.of("security"), List.of("docs"), "digest", List.of(
                 new PersonaSelection.Pass(MR_ID, List.of(project, common, skipped), 2, 12),
-                new PersonaSelection.Pass("combined", List.of(common), 1, 12)), 3, 60, List.of());
+                new PersonaSelection.Pass("combined", List.of(common), 1, 12)), 3, 60, List.of(), 3);
         final var document = groupRun("completed", List.of(), List.of(), Map.of(), selection);
         assertEquals(List.of("api", "security"), document.reviewPersonaIds());
         assertEquals(List.of("security"), document.combinedReviewPersonaIds());

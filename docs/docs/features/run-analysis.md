@@ -1,7 +1,7 @@
 # Run analysis
 
 **Run Analysis** starts an AI review. For a single change it runs the *Improve* workflow: a general review pass plus
-up to three manually selected [review personas](personas.md) plus applicable subscriptions, with findings
+manually selected [review personas](personas.md) and applicable subscriptions, with findings
 posted as inline comments on the PR/MR.
 
 Open it from the **Run Analysis** button, or from **Run analysis** on any queue row (which pre-fills the change).
@@ -35,7 +35,7 @@ content needs `RFC_CENTRAL_API_URL` on the runner; Jira needs the Jira options i
 
 ![Configure the review](../assets/screenshots/run-analysis-configure.png){ .screenshot }
 
-**Review personas.** Pick up to three manually. Automatic personas from your subscriptions, the project,
+**Review personas.** The picker shows your deployment's manual selection limit (three by default). Automatic personas from your subscriptions, the project,
 and its forge namespaces are shown separately with their sources. Skip an automatic reviewer to omit it
 from this run; it is not unsubscribed. A persona from multiple sources runs only once per pass.
 The default maximum is 12 distinct reviewers per pass; exceeding it blocks start rather than silently

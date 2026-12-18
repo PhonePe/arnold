@@ -72,11 +72,8 @@ defaults come from `arnold-backend/arnold-server/config/local.yml`.
 
 ## Persona subscriptions
 
-| Variable | Read by | Default | Purpose |
-|---|---|---|---|
-| `ARNOLD_PERSONA_MAX_PER_SCOPE` | B | `12` | Maximum subscriptions on one user, project or namespace |
-| `ARNOLD_PERSONA_MAX_PER_PASS` | B | `12` | Maximum distinct reviewers in one analysis pass |
-| `ARNOLD_PERSONA_MAX_GROUP_ASSIGNMENTS` | B | `60` | Maximum reviewer/pass pairs across all members and the combined review |
+Set the [persona limits](backend.md#personasubscriptions) and runner compatibility flag directly in backend YAML.
+If you previously set environment overrides for these settings, copy their values into the YAML before restarting.
 
 ## LLM
 

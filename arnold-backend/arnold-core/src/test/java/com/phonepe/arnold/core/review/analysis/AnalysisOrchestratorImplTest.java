@@ -191,7 +191,7 @@ class AnalysisOrchestratorImplTest {
         return new ReviewEventPayload.InvokeAnalysis(List.of("improve"), "user-1",
                 null, List.of(), null, List.of(), "fingerprint", selection,
                 new com.phonepe.arnold.models.analysis.PersonaSelection(List.of(), List.of("skipped"), "digest",
-                        List.of(), 0, 12, List.of()));
+                        List.of(), 0, 12, List.of(), 3));
     }
 
     @Test
