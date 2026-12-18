@@ -19,12 +19,14 @@ package com.phonepe.arnold.core.services;
 import com.phonepe.arnold.models.analysis.AnalysisResponse;
 import com.phonepe.arnold.models.analysis.AnalysisStatusResponse;
 import com.phonepe.arnold.models.analysis.PersonaCompletionRequest;
+import com.phonepe.arnold.models.analysis.PersonaSelection;
 import com.phonepe.arnold.models.analysis.ReviewPersonaDefinition;
 import com.phonepe.arnold.models.analysis.StartAnalysisRequest;
 
 import java.util.List;
 
 public interface AnalysisService {
+    PersonaSelection preview(StartAnalysisRequest request, String userId);
     AnalysisResponse start(StartAnalysisRequest request, String userId);
 
     AnalysisResponse get(String runId);

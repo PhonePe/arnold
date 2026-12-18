@@ -99,7 +99,7 @@ class AnalysisModelsCoverageTest {
         final var response = new AnalysisResponse("mr", "state", "run", List.of("p"), "completed", 1, 2L, "url",
                 "ok", "detail", null, List.of(finding), 1, 2, null);
         final var empty = new AnalysisResponse("mr", null, null, null, null, null, null, null, 0, null, null, null,
-                null, null, null, 0, 0, null, null);
+                null, null, null, 0, 0, null, null, null);
 
         assertEquals(java.util.List.of(finding), (response.findings()));
         assertTrue((response.reviewPersonas()).isEmpty());

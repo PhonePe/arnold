@@ -17,6 +17,7 @@
 package com.phonepe.arnold.core.model.review;
 
 import com.phonepe.arnold.models.analysis.ExecutionOptions;
+import com.phonepe.arnold.models.analysis.PersonaSelection;
 
 import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
 
@@ -40,11 +41,11 @@ public sealed interface ReviewEventPayload {
     record InvokeAnalysis(List<String> personaIds, String invokedBy, String rfcUrl,
                           List<String> jiraTickets, String reviewContext, List<ReviewPersonaSnapshot> reviewPersonas,
                           String requestFingerprint,
-                          ExecutionOptions execution) implements ReviewEventPayload {
+                          ExecutionOptions execution, PersonaSelection personaSelection) implements ReviewEventPayload {
         public InvokeAnalysis(List<String> personaIds, String invokedBy, String rfcUrl,
                               List<String> jiraTickets, String reviewContext, List<ReviewPersonaSnapshot> reviewPersonas,
                               String requestFingerprint) {
-            this(personaIds, invokedBy, rfcUrl, jiraTickets, reviewContext, reviewPersonas, requestFingerprint, null);
+            this(personaIds, invokedBy, rfcUrl, jiraTickets, reviewContext, reviewPersonas, requestFingerprint, null, null);
         }
         public InvokeAnalysis(final List<String> personaIds, final String invokedBy) {
             this(personaIds, invokedBy, null, List.of(), null, List.of(), null);

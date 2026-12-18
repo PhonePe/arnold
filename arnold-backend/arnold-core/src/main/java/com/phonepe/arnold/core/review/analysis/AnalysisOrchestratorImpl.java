@@ -101,11 +101,14 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
         if (existing.isPresent()) {
             return existing.get().id();
         }
+        running.stream().filter(run -> !timedOut(run)).findFirst().ifPresent(run -> {
+            throw ArnoldError.raise(ArnoldErrorCode.ANALYSIS_IN_PROGRESS).details(java.util.Map.of("runId", run.id())).build();
+        });
         final var selection = executions.prepareSelection(request.invokedBy(), request.execution());
         final var now = System.currentTimeMillis();
         final var run = new AnalysisRun(UUID.randomUUID().toString(), mrId, request.personaIds(), request.invokedBy(),
                 RUNNING, java.util.Map.of(), null, null, request.reviewPersonas(), request.requestFingerprint(), now,
-                now, request.execution());
+                now, request.execution(), request.personaSelection());
         runStore.create(run);
         project(run);
         final long pipelineId;
@@ -141,7 +144,7 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
             final var completed = results.size() == run.personaIds().size();
             final var next = new AnalysisRun(run.id(), run.mergeRequestId(), run.personaIds(), run.invokedBy(),
                     completed ? "completed" : RUNNING, results, run.pipelineId(), run.failureDetail(),
-                    run.reviewPersonas(), run.requestFingerprint(), run.createdAt(), System.currentTimeMillis(), run.execution());
+                    run.reviewPersonas(), run.requestFingerprint(), run.createdAt(), System.currentTimeMillis(), run.execution(), run.personaSelection());
             try {
                 runStore.checkAndUpdate(next, current.version());
                 project(next);
@@ -203,7 +206,7 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
             final var run = current.value();
             final var next = new AnalysisRun(run.id(), run.mergeRequestId(), run.personaIds(), run.invokedBy(),
                     FAILED, run.results(), run.pipelineId(), failureDetail, run.reviewPersonas(),
-                    run.requestFingerprint(), run.createdAt(), System.currentTimeMillis(), run.execution());
+                    run.requestFingerprint(), run.createdAt(), System.currentTimeMillis(), run.execution(), run.personaSelection());
             try {
                 runStore.checkAndUpdate(next, current.version());
                 project(next);
@@ -336,7 +339,7 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
             final var run = current.value();
             final var next = new AnalysisRun(run.id(), run.mergeRequestId(), run.personaIds(), run.invokedBy(),
                     failureDetail == null ? run.status() : FAILED, run.results(), pipelineId, failureDetail,
-                    run.reviewPersonas(), run.requestFingerprint(), run.createdAt(), System.currentTimeMillis(), run.execution());
+                    run.reviewPersonas(), run.requestFingerprint(), run.createdAt(), System.currentTimeMillis(), run.execution(), run.personaSelection());
             try {
                 runStore.checkAndUpdate(next, current.version());
                 project(next);
