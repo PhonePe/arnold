@@ -23,8 +23,14 @@ import com.phonepe.arnold.core.ArnoldCoreConfiguration;
 import com.phonepe.arnold.core.AsyncExecutorConfig;
 import com.phonepe.arnold.core.auth.AuthConfiguration;
 import com.phonepe.arnold.core.config.OpenCodeConfiguration;
+import com.phonepe.arnold.core.config.PersonaSubscriptionConfiguration;
 
 public class ConfigModule extends AbstractModule {
+    @Provides
+    @Singleton
+    public PersonaSubscriptionConfiguration personaSubscriptions(final ArnoldCoreConfiguration config) {
+        return config.getPersonaSubscriptions();
+    }
 
     @Provides
     @Singleton

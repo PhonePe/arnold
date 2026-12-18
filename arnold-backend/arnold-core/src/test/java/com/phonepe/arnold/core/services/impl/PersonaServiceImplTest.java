@@ -43,7 +43,7 @@ import static org.mockito.Mockito.when;
 
 class PersonaServiceImplTest {
     private final AerospikePersonaStore store = mock(AerospikePersonaStore.class);
-    private final PersonaServiceImpl service = new PersonaServiceImpl(store);
+    private final PersonaServiceImpl service = new PersonaServiceImpl(store, mock(PersonaSubscriptionService.class));
 
     @Test
     void testList_shouldReturnNothing_whenCatalogIsEmpty() {

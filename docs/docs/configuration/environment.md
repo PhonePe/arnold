@@ -70,6 +70,14 @@ defaults come from `arnold-backend/arnold-server/config/local.yml`.
 | `ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED` | B | `false` | Seed the catalog from stored changes; enable only after all backend replicas have been upgraded |
 | `ARNOLD_GITLAB_SYNC_GROUPS` | B | | Comma-separated GitLab group ids/paths; empty = all of the service token's projects |
 
+## Persona subscriptions
+
+| Variable | Read by | Default | Purpose |
+|---|---|---|---|
+| `ARNOLD_PERSONA_MAX_PER_SCOPE` | B | `12` | Maximum subscriptions on one user, project or namespace |
+| `ARNOLD_PERSONA_MAX_PER_PASS` | B | `12` | Maximum distinct reviewers in one analysis pass |
+| `ARNOLD_PERSONA_MAX_GROUP_ASSIGNMENTS` | B | `60` | Maximum reviewer/pass pairs across all members and the combined review |
+
 ## LLM
 
 | Variable | Read by | Default | Purpose |

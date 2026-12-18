@@ -186,6 +186,10 @@ serviceCoreConfiguration:
 
   # Enable only after every replica observes projects during live change-request sync.
   forgeCatalogBackfillEnabled: ${ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED:-false}
+  personaSubscriptions:
+    maxPerScope: ${ARNOLD_PERSONA_MAX_PER_SCOPE:-12}
+    maxPerPass: ${ARNOLD_PERSONA_MAX_PER_PASS:-12}
+    maxGroupAssignments: ${ARNOLD_PERSONA_MAX_GROUP_ASSIGNMENTS:-60}
 
   gitlabSyncConfiguration:
     webhookSecret: ${GITLAB_WEBHOOK_SECRET:-local-webhook-secret}
