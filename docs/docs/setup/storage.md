@@ -76,4 +76,20 @@ Indices, created on first write:
 
 Rename indices under `elasticSearchConfiguration.columbus.storages[0].indices.registry` in `local.yml`.
 
+### Persona source metrics upgrade
+
+Before enabling subscription-aware projections, merge the properties from
+`deploy/elasticsearch/persona-source-mapping.json` into the index template used for `CORE_ANALYSIS_RUNS`.
+Apply those same additive properties to the current index before starting the new writer (adjust the
+URL/index name for your deployment). For a new installation, provision that mapping at index creation.
+
+```bash
+curl --fail -X PUT "$ES_URL/arnold.analysis.runs/_mapping" \
+  -H 'Content-Type: application/json' --data-binary @deploy/elasticsearch/persona-source-mapping.json
+```
+
+No reindex is needed. Runs without `personaSourceVersion` are counted as manual; reprojecting old runs
+preserves that classification. A run with both a manual and an automatic source can contribute to
+both source counts but counts only once toward the total.
+
 The user needs `create_index`, `write`, `read` and `view_index_metadata` on `arnold.*`.

@@ -165,6 +165,14 @@ no run, and a null head SHA. Check `outcome`, not `state`, to distinguish failur
   `INLINE` (default, sends `REVIEW_PERSONAS_JSON`) or `FETCH` (sends refs; runner calls
   `GET /analysis-callbacks/v1/runs/{runId}/personas`). Findings and notes carry `personaId`/`personaVersion`; notes
   also carry `<!-- arnold-persona:{runId}:{personaId}@{version} -->`. The run's snapshot version is authoritative.
+  Inline mode switches to version refs if the serialized UTF-8 persona array exceeds
+  `analysisConfiguration.maxInlinePersonaBytes` (`ARNOLD_MAX_INLINE_PERSONA_BYTES`, default 8192).
+  This leaves headroom below a 10,000-character CI variable limit; use a smaller budget or `FETCH`
+  if your deployment imposes tighter restrictions.
+- **Subscription rollout.** Leave `runner.supportsResolvedPersonas` (`ARNOLD_RUNNER_SUPPORTS_RESOLVED_PERSONAS`)
+  off until the configured CI ref supports member-specific policies and larger lists. In LOCAL mode,
+  stop old workers claiming jobs and drain their active jobs before enabling the setting. To roll back,
+  disable new-format dispatch and drain all queued and running new-format jobs before admitting old workers.
 - **Groups.** `POST /merge-request-groups/v1/mine/{groupId}/analyses` pins member revisions and dispatches
   `WORKFLOW=group_review`. Callbacks under `/group-analysis-callbacks/v1/{runId}` checkpoint per-member results so
   retries (`POST /group-analyses/v1/{runId}/retry`) skip finished work. Publication states are `pending`, `posted`,
