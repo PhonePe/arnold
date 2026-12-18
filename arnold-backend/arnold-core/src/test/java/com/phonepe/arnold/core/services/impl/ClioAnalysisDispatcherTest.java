@@ -99,6 +99,27 @@ class ClioAnalysisDispatcherTest {
     }
 
     @Test
+    void testDispatch_shouldFetchAboveInlineByteLimit() throws Exception {
+        final var mr = mock(ChangeRequestRecord.class);
+        when(mr.webUrl()).thenReturn("https://example.test/repo/pull/1");
+        when(changeRequestStore.get("mr")).thenReturn(Optional.of(mr));
+        final var personas = List.of(new ReviewPersonaSnapshot("p", "Policy", "Review \u6f22", 2));
+        final var json = new ObjectMapper().writeValueAsString(personas);
+        final var bytes = json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        final var expected = new java.util.HashMap<>(Map.of("WORKFLOW", "improve", "MR_LINK", mr.webUrl(),
+                "ARNOLD_RUN_ID", "run", "ARNOLD_MERGE_REQUEST_ID", "mr"));
+        config.getAnalysisConfiguration().setMaxInlinePersonaBytes(bytes);
+        dispatcher.dispatch("mr", "run", "improve", null, List.of(), null, personas, null);
+        expected.put("REVIEW_PERSONAS_JSON", json);
+        verify(gitLabClient).submit(expected);
+        config.getAnalysisConfiguration().setMaxInlinePersonaBytes(bytes - 1);
+        dispatcher.dispatch("mr", "run", "improve", null, List.of(), null, personas, null);
+        expected.remove("REVIEW_PERSONAS_JSON");
+        expected.put("REVIEW_PERSONA_REFS", "p@2");
+        verify(gitLabClient).submit(expected);
+    }
+
+    @Test
     void testDispatch_shouldRejectUnsupportedPersona_whenPersonaIsNotImprove() {
         assertThrows(RuntimeException.class,
                 () -> dispatcher.dispatch("gitlab:42:12", "run-1", "security", null, java.util.List.of(), null,

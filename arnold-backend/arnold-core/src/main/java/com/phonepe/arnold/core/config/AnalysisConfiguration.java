@@ -26,6 +26,8 @@ public class AnalysisConfiguration {
      * Clio fetches the definitions from {@code GET /analysis-callbacks/v1/runs/{runId}/personas}.
      */
     private PersonaDelivery personaDelivery = PersonaDelivery.INLINE;
+    @javax.validation.constraints.Min(0)
+    private int maxInlinePersonaBytes = 8192;
 
     /**
      * SCM username that posts AI review comments (e.g. the bot account behind the runner token, or
