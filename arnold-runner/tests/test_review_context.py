@@ -64,6 +64,13 @@ def test_build_shared_dict_loads_review_personas(monkeypatch):
     assert shared["review_personas"][0]["id"] == "netra"
 
 
+def test_automatic_personas_do_not_consume_manual_slots(monkeypatch):
+    personas = [dict(id=str(i), name=str(i), instructions="Review", version=1) for i in range(6)]
+    monkeypatch.delenv("REVIEW_PERSONA_REFS", raising=False)
+    monkeypatch.setenv("REVIEW_PERSONAS_JSON", json.dumps(personas))
+    assert cli._review_personas_from_env() == personas
+
+
 class _Response:
     def __init__(self, body):
         self.body = body

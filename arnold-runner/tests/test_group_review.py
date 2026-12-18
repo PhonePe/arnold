@@ -274,12 +274,16 @@ def test_retry_reuses_completed_members_and_original_context(saved_comments):
     cb.manifest.return_value.update(context=context, reviewPersonas=personas, memberReviews={
         first["mergeRequestId"]: {"headSha": first["headSha"], "findings": saved_comments},
     })
+    member_personas = {first["mergeRequestId"]: [], second["mergeRequestId"]: [*personas, {
+        "id": "project", "name": "Project", "instructions": "Only for this member", "version": 1}]}
+    if saved_comments:
+        cb.manifest.return_value["memberReviewPersonas"] = member_personas
     cb.manifest.return_value["run"]["memberStatuses"] = {first["mergeRequestId"]: "reviewed", second["mergeRequestId"]: "failed"}
     prepared = {m["mergeRequestId"]: dict(local_repo_path="/repo", changed_files=[{"path": "api.py"}]) for m in members()}
 
     def prepare(member, received_context, received_personas, *_):
         assert received_context == context
-        assert received_personas == personas
+        assert received_personas == (member_personas[member["mergeRequestId"]] if saved_comments else personas)
         return prepared[member["mergeRequestId"]], changes()[member["mergeRequestId"]]
 
     def review(shared):
@@ -291,6 +295,7 @@ def test_retry_reuses_completed_members_and_original_context(saved_comments):
         }, review_comments=[raw(second["mergeRequestId"])])
 
     def combined(root, reviewed_members, findings, member_notes):
+        assert json.loads((root / "group_context.json").read_text())["reviewPersonas"] == personas
         notes = member_notes[second["mergeRequestId"]]
         assert notes["review_context"]["deferred_cross_member"] == "Backend lacks an authorization check"
         assert notes["specialist_reviews"]["persona-kozo"]["additional_evidence"] == ["authz deferred"]

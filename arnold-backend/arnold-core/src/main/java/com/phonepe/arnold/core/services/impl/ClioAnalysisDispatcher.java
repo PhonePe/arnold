@@ -85,7 +85,13 @@ public class ClioAnalysisDispatcher implements AnalysisDispatcher {
             variables.put("REVIEW_PERSONA_REFS", personaRefs(reviewPersonas));
         } else if (reviewPersonas != null && !reviewPersonas.isEmpty()) {
             try {
-                variables.put("REVIEW_PERSONAS_JSON", objectMapper.writeValueAsString(reviewPersonas));
+                final var json = objectMapper.writeValueAsString(reviewPersonas);
+                if (json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                        > config.getAnalysisConfiguration().getMaxInlinePersonaBytes()) {
+                    variables.put("REVIEW_PERSONA_REFS", personaRefs(reviewPersonas));
+                } else {
+                    variables.put("REVIEW_PERSONAS_JSON", json);
+                }
             } catch (JsonProcessingException error) {
                 throw new IllegalStateException("Could not serialize review personas", error);
             }

@@ -216,8 +216,12 @@ serviceCoreConfiguration:
     webhookSecret: ${GITHUB_APP_WEBHOOK_SECRET:-}
 
   # Where review workflows run: LOCAL (self-hosted `arnold-runner worker`), GITLAB (CI pipelines) or GITHUB (Actions).
+  analysisConfiguration:
+    maxInlinePersonaBytes: ${ARNOLD_MAX_INLINE_PERSONA_BYTES:-8192}
+    personaDelivery: ${ARNOLD_PERSONA_DELIVERY:-INLINE}
   runner:
     mode: ${ARNOLD_RUNNER_MODE:-LOCAL}
+    supportsResolvedPersonas: ${ARNOLD_RUNNER_SUPPORTS_RESOLVED_PERSONAS:-false}
     local:
       leaseSeconds: 300
       maxAttempts: 2
