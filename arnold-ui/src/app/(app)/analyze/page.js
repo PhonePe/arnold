@@ -209,7 +209,7 @@ function AnalyzeContent() {
   const [personaError, setPersonaError] = useState(null);
   const [personaQuery, setPersonaQuery] = useState('');
   const [selectedPersonaIds, setSelectedPersonaIds] = useState(() => new Set(
-    (searchParams.get('personas') || '').split(',').filter(Boolean).slice(0, 3),
+    (searchParams.get('personas') || '').split(',').filter(Boolean),
   ));
   const [excludedIds, setExcludedIds] = useState(() => (searchParams.get('excluded') || '').split(',').filter(Boolean));
   const [previewState, setPreviewState] = useState(null);
@@ -257,7 +257,7 @@ function AnalyzeContent() {
       harness: searchParams.get('harness') || draft.harness || previous.harness,
       model: searchParams.get('model') || draft.model || previous.model,
     }));
-    if (Array.isArray(draft.personaIds) && !searchParams.has('personas')) setSelectedPersonaIds(new Set(draft.personaIds.slice(0, 3)));
+    if (Array.isArray(draft.personaIds) && !searchParams.has('personas')) setSelectedPersonaIds(new Set(draft.personaIds));
     if (Array.isArray(draft.excludedIds) && !searchParams.has('excluded')) setExcludedIds(draft.excludedIds);
     if (draft.reusedRunId) setReusedRunId(draft.reusedRunId);
     if (Number.isInteger(draft.step) && (initialMergeRequestId || initialGroupId || draft.groupId)) setStep(draft.step);
@@ -572,7 +572,7 @@ function AnalyzeContent() {
     setSelectedPersonaIds((current) => {
       const next = new Set(current);
       if (next.has(personaId)) next.delete(personaId);
-      else if (next.size < 3) next.add(personaId);
+      else if (next.size < manualPickLimit) next.add(personaId);
       return next;
     });
   }
@@ -656,6 +656,7 @@ function AnalyzeContent() {
   const stepBlocked = (key) => (key === 'target' && !selectedTarget) || (key === 'configure' && !executionReady);
   const executionMissing = showStepIssues && !executionReady;
   const displayedPreview = previewForTarget(preview, previewState, targetId);
+  const manualPickLimit = displayedPreview?.manualPickLimit ?? (displayedPreview ? 3 : null);
   const subscribedPasses = subscribedPassCounts(displayedPreview);
   function toggleSubscription(id) {
     setExcludedIds((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
@@ -779,7 +780,7 @@ function AnalyzeContent() {
             <div className="grid gap-4">
               <section className="border border-border bg-surface-2 p-4">
                 <h3 className="flex items-center gap-2 font-display font-bold text-fg"><LockKeyhole className="h-4 w-4 text-accent" aria-hidden="true" />Review personas</h3>
-                <p className="my-3 text-sm text-muted">{selectedPersonaIds.size}/3 manual picks. Subscribed personas are preselected; deselect one to skip it for this run.</p>
+                <p className="my-3 text-sm text-muted">{selectedPersonaIds.size}{manualPickLimit != null && `/${manualPickLimit}`} manual picks. Subscribed personas are preselected; deselect one to skip it for this run.</p>
             {reusedRunId ? <p className="mb-3 border border-accent bg-[var(--accent-soft)] p-2.5 font-mono text-[10px] text-accent-ink">Prefilled from run {reusedRunId}</p> : null}
             {!personas && !personaError ? <LoadingState label="Loading review personas" /> : null}
             {personaError ? <ErrorState title="Could not load review personas" error={personaError} /> : null}
@@ -799,7 +800,7 @@ function AnalyzeContent() {
                 const manual = selectedPersonaIds.has(persona.id);
                 const passes = subscribedPasses.get(persona.id) || 0;
                 const selected = manual || (passes > 0 && !excludedIds.includes(persona.id));
-                const disabled = !manual && (!displayedPreview || (!passes && selectedPersonaIds.size >= 3));
+                const disabled = !manual && (!displayedPreview || (!passes && selectedPersonaIds.size >= manualPickLimit));
                 return <div key={persona.id} className={`border ${selected ? 'border-accent bg-[var(--accent-soft)]' : 'border-border bg-surface-2'}`}>
                   <button type="button" disabled={disabled} aria-pressed={selected} onClick={() => {
                     if (manual || !passes) togglePersona(persona.id);
@@ -816,7 +817,7 @@ function AnalyzeContent() {
                   </button>
                   {scope === 'group' && passes > 0 && passes < displayedPreview.passes.length && !manual && <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border px-3 py-1 text-xs text-muted">
                     Subscribed in {passes} of {displayedPreview.passes.length} passes
-                    <Button size="xs" variant="link" disabled={selectedPersonaIds.size >= 3} onClick={() => togglePersona(persona.id)}>Pick for all passes</Button>
+                    <Button size="xs" variant="link" disabled={selectedPersonaIds.size >= manualPickLimit} onClick={() => togglePersona(persona.id)}>Pick for all passes</Button>
                   </div>}
                 </div>;
               })}</div> : <p className="text-sm text-muted">{personaQuery.trim() ? `No personas match “${personaQuery.trim()}”.` : 'No personas available to add.'}</p>}

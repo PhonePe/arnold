@@ -51,11 +51,23 @@ variables (see [Environment variables](environment.md)).
 | `callbackUrl` | `${ARNOLD_UI_URL}/github/oauth/callback` | Must match the App's callback URL |
 | `webhookSecret` | | Webhook HMAC secret |
 
+### `personaSubscriptions`
+
+Set these keys under `serviceCoreConfiguration.personaSubscriptions` and restart the backend to apply changes.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `maxManualPicks` | `3` | Manual picks per analysis; `0` disables manual picks but not subscriptions |
+| `maxPerScope` | `12` | Subscriptions one person, project, or forge namespace can save |
+| `maxPerPass` | `12` | Distinct personas in one pass, counting manual and subscribed personas together |
+| `maxGroupAssignments` | `60` | Persona/pass pairs across all group members and the combined pass |
+
 ### `runner`
 
 | Key | Default | Meaning |
 |---|---|---|
 | `mode` | `LOCAL` | `LOCAL`, `GITLAB` or `GITHUB` |
+| `supportsResolvedPersonas` | `false` | Enable only after all eligible runners support more than three personas and member-specific selections |
 | `local.leaseSeconds` | `300` | A claimed job is requeued if its worker stops heartbeating this long |
 | `local.maxAttempts` | `2` | Claims per job before it is marked failed |
 | `gitlab.projectId`, `projectPath`, `ref`, `triggerToken` | | Runner project and trigger |

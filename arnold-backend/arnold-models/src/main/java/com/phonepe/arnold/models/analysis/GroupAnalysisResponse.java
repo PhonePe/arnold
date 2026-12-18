@@ -69,7 +69,7 @@ public record GroupAnalysisResponse(
     public record StartRequest(@Size(max = 2048) String rfcUrl,
                                @Size(max = 10) List<@NotBlank @Size(max = 2048) String> jiraTickets,
                                @Size(max = 4000) String reviewContext,
-                               @Size(max = 3) List<@NotBlank String> reviewPersonaIds,
+                               List<@NotBlank String> reviewPersonaIds,
                                @Valid ExecutionOptions execution, List<@NotBlank String> excludedReviewPersonaIds,
                                @Size(max = 64) String selectionDigest) {
         public StartRequest(String rfcUrl, List<String> jiraTickets, String reviewContext, List<String> reviewPersonaIds,

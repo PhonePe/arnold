@@ -143,7 +143,9 @@ system personas, but cannot delete them.
 Shared changes retain actor, time, action and scope version in `arnold-persona-sub-audit-v1`.
 Deleting a draft removes its indexed memberships; unpublishing keeps them paused.
 
-The `personaSubscriptions` block under `serviceCoreConfiguration` accepts positive `maxPerScope` (12),
+Set `serviceCoreConfiguration.personaSubscriptions.maxManualPicks` directly in the backend YAML and restart the backend to apply it.
+The default is `3`; `0` disables manual selection without disabling subscriptions.
+The same block accepts positive `maxPerScope` (12),
 `maxPerPass` (12), and `maxGroupAssignments` (60). A shared addition exceeding a limit returns HTTP 409
 with `details.limit` and `details.affected` (path or scope to projected count). A concurrent provider-wide
 edit also returns 409 and can be retried. Memberships, audit and ancestor links are durable Aerospike data;
@@ -185,7 +187,7 @@ no run, and a null head SHA. Check `outcome`, not `state`, to distinguish failur
   `analysisConfiguration.maxInlinePersonaBytes` (`ARNOLD_MAX_INLINE_PERSONA_BYTES`, default 8192).
   This leaves headroom below a 10,000-character CI variable limit; use a smaller budget or `FETCH`
   if your deployment imposes tighter restrictions.
-- **Subscription rollout.** Leave `runner.supportsResolvedPersonas` (`ARNOLD_RUNNER_SUPPORTS_RESOLVED_PERSONAS`)
+- **Subscription rollout.** Leave `runner.supportsResolvedPersonas`
   off until the configured CI ref supports member-specific policies and larger lists. In LOCAL mode,
   stop old workers claiming jobs and drain their active jobs before enabling the setting. To roll back,
   disable new-format dispatch and drain all queued and running new-format jobs before admitting old workers.
@@ -195,7 +197,7 @@ no run, and a null head SHA. Check `outcome`, not `state`, to distinguish failur
   `failed`, `unknown`; unconfirmed writes are reconciled, never blindly reposted. Executions expire after three hours.
   Requires `groupAnalysisRunSet`.
 - **Selection preview.** POST the start body to `/analyses/v1/preview` or
-  `/merge-request-groups/v1/{groupId}/analyses/preview`. `reviewPersonaIds` are manual picks (maximum three);
+  `/merge-request-groups/v1/{groupId}/analyses/preview`. `reviewPersonaIds` are manual picks (bounded by `maxManualPicks`);
   `excludedReviewPersonaIds` skips automatic matches for this run. Passes report effective counts, versions and
   sources, including skipped matches. Send `selectionDigest` back on start to detect policy changes (409,
   `details.preview`). A mismatched active start returns 409 with `details.runId`; matching starts reuse the run.

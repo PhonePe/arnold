@@ -20,7 +20,6 @@ import com.livetheoogway.crudstore.core.ConcurrentUpdateException;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.persona.PersonaRecord;
-import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
 import com.phonepe.arnold.core.services.PersonaService;
 import com.phonepe.arnold.core.storage.aerospike.AerospikePersonaStore;
 import com.phonepe.arnold.models.persona.CreatePersonaRequest;
@@ -114,19 +113,6 @@ public class PersonaServiceImpl implements PersonaService {
         }
         store.delete(personaId);
         subscriptions.removeDeleted(personaId, userId);
-    }
-
-    @Override
-    public List<ReviewPersonaSnapshot> resolveForAnalysis(final String userId, final List<String> personaIds) {
-        if (personaIds == null || personaIds.isEmpty()) return List.of();
-        final var distinctIds = new java.util.LinkedHashSet<>(personaIds);
-        if (distinctIds.size() != personaIds.size() || distinctIds.size() > 3) {
-            throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
-        }
-        return distinctIds.stream().map(id -> get(userId, id))
-                .map(persona -> new ReviewPersonaSnapshot(persona.id(), persona.name(), persona.instructions(),
-                        persona.version()))
-                .toList();
     }
 
     private PersonaResponse mutate(final String userId, final String personaId, final long version,

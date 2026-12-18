@@ -21,6 +21,7 @@ import javax.validation.constraints.Min;
 
 @Data
 public class PersonaSubscriptionConfiguration {
+    @Min(0) private int maxManualPicks = 3;
     @Min(1) private int maxPerScope = 12;
     @Min(1) private int maxPerPass = 12;
     @Min(1) private int maxGroupAssignments = 60;

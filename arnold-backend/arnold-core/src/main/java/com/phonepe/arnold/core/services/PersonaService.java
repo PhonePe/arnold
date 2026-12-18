@@ -19,7 +19,6 @@ package com.phonepe.arnold.core.services;
 import com.phonepe.arnold.models.persona.CreatePersonaRequest;
 import com.phonepe.arnold.models.persona.PersonaResponse;
 import com.phonepe.arnold.models.persona.UpdatePersonaRequest;
-import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
 
 import java.util.List;
 
@@ -38,5 +37,4 @@ public interface PersonaService {
 
     void delete(String userId, String personaId, long version);
 
-    List<ReviewPersonaSnapshot> resolveForAnalysis(String userId, List<String> personaIds);
 }

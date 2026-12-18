@@ -47,7 +47,12 @@ public class PersonaSelectionResolver {
     public Resolved resolve(String user, List<ChangeRequestRecord> changes, boolean group,
                             List<String> manualIds, List<String> excludedIds) {
         final var manual = manualIds == null ? List.<String>of() : List.copyOf(manualIds);
-        if (manual.size() > 3 || new HashSet<>(manual).size() != manual.size()) {
+        final var limits = config.getPersonaSubscriptions();
+        if (manual.size() > limits.getMaxManualPicks()) {
+            throw ArnoldError.raise(ArnoldErrorCode.INVALID_PERSONA)
+                    .context(Map.of("reason", "Select at most %d manual personas.".formatted(limits.getMaxManualPicks()))).build();
+        }
+        if (new HashSet<>(manual).size() != manual.size()) {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
         }
         final var excluded = excludedIds == null ? List.<String>of() : excludedIds.stream().distinct().sorted().toList();
@@ -72,7 +77,6 @@ public class PersonaSelectionResolver {
                         if (error.getErrorCode() != ArnoldErrorCode.NOT_FOUND_ERROR) throw error;
                     }
                 });
-        final var limits = config.getPersonaSubscriptions();
         final var passes = new ArrayList<Pass>();
         final var refs = new TreeMap<String, List<List<Object>>>();
         final var effective = new TreeMap<String, ReviewPersonaSnapshot>();
@@ -102,7 +106,7 @@ public class PersonaSelectionResolver {
                 "%d specialist assignments; group limit %d.".formatted(total, limits.getMaxGroupAssignments()));
         if (!compatible(passes)) violations.add("The configured runner does not support this selection. Upgrade the runner or reduce the selection.");
         final var selection = new PersonaSelection(manual, excluded, digest(refs), List.copyOf(passes), total,
-                group ? limits.getMaxGroupAssignments() : limits.getMaxPerPass(), List.copyOf(violations));
+                group ? limits.getMaxGroupAssignments() : limits.getMaxPerPass(), List.copyOf(violations), limits.getMaxManualPicks());
         return new Resolved(selection, List.copyOf(effective.values()));
     }
 
