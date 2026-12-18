@@ -50,10 +50,12 @@ public class PersonaServiceImpl implements PersonaService {
     private static final Pattern RULE_ID = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$");
 
     private final AerospikePersonaStore store;
+    private final PersonaSubscriptionService subscriptions;
 
     @Inject
-    public PersonaServiceImpl(final AerospikePersonaStore store) {
+    public PersonaServiceImpl(final AerospikePersonaStore store, final PersonaSubscriptionService subscriptions) {
         this.store = store;
+        this.subscriptions = subscriptions;
     }
 
     @Override
@@ -111,6 +113,7 @@ public class PersonaServiceImpl implements PersonaService {
             throw ArnoldError.raise(ArnoldErrorCode.OPERATION_NOT_ALLOWED).build();
         }
         store.delete(personaId);
+        subscriptions.removeDeleted(personaId, userId);
     }
 
     @Override

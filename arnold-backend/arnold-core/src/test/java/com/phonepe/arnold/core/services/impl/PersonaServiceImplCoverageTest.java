@@ -50,7 +50,7 @@ class PersonaServiceImplCoverageTest {
             List.of());
 
     private final AerospikePersonaStore store = mock(AerospikePersonaStore.class);
-    private final PersonaServiceImpl service = new PersonaServiceImpl(store);
+    private final PersonaServiceImpl service = new PersonaServiceImpl(store, mock(PersonaSubscriptionService.class));
 
     private static PersonaRecord persona(final String id, final PersonaStatus status, final long version,
                                          final long updatedAt, final String... contributors) {
