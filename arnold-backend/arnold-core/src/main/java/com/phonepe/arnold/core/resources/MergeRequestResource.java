@@ -294,7 +294,7 @@ public class MergeRequestResource {
     @POST
     @Path("/{projectId}/{iid}/smart-diff")
     @PermitAll
-    @Operation(description = "Queue Smart Diff organization for a merge request head")
+    @Operation(description = "Reuse Smart Diff for a merge request head, or queue it with an approved execution selection")
     public ArnoldResponse<SmartDiffResponse> requestSmartDiff(
             @Parameter(hidden = true) @Auth final ArnoldPrincipal user,
             @QueryParam("provider") @DefaultValue("GITLAB") final String provider,

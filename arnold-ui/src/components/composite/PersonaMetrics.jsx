@@ -20,12 +20,10 @@ import { useState } from 'react';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { fetchPersonaMetrics } from '@/lib/api';
+import { metricDateRange, metricTimestampRange } from '@/lib/metrics-date-range.mjs';
 
 export const PERSONA_METRICS_DAYS = 90;
-export const personaMetricsRange = () => {
-  const to = Date.now();
-  return { from: to - PERSONA_METRICS_DAYS * 24 * 60 * 60 * 1000, to };
-};
+export const personaMetricsRange = () => metricTimestampRange(metricDateRange(PERSONA_METRICS_DAYS));
 const percent = (value) => value == null ? '—' : `${value.toFixed(1)}%`;
 
 function Stat({ label, value }) {
@@ -33,9 +31,10 @@ function Stat({ label, value }) {
 }
 
 export function PersonaMetricsStrip({ entry, className = '' }) {
-  return <dl className={`grid grid-cols-3 gap-3 border-y border-border py-3 ${className}`} aria-label={`Last ${PERSONA_METRICS_DAYS} days`}>
+  return <dl className={`grid grid-cols-2 gap-3 border-y border-border py-3 ${className}`} aria-label={`Last ${PERSONA_METRICS_DAYS} days (IST)`}>
     <Stat label="Runs" value={entry ? entry.runs : '—'} />
-    <Stat label="Findings" value={entry ? entry.posted : '—'} />
+    <Stat label="Posted findings" value={entry ? entry.posted : '—'} />
+    <Stat label="Comments with feedback" value={entry ? entry.feedback : '—'} />
     <Stat label="Accepted" value={entry ? percent(entry.acceptanceRate) : '—'} />
   </dl>;
 }
@@ -54,14 +53,15 @@ export function PersonaMetricsDetail({ personaId }) {
   const data = state.data;
   const maxFindings = Math.max(1, ...(data?.weekly || []).map((week) => week.findings));
   return <details className="mt-3 border border-border bg-surface-2" onToggle={(event) => { if (event.currentTarget.open) load(); }}>
-    <summary className="cursor-pointer px-3 py-2 font-mono text-[10px] uppercase tracking-[0.06em] text-muted">Metrics · last {PERSONA_METRICS_DAYS} days</summary>
+    <summary className="cursor-pointer px-3 py-2 font-mono text-[10px] uppercase tracking-[0.06em] text-muted">Metrics · last {PERSONA_METRICS_DAYS} days (IST)</summary>
     <div className="border-t border-border p-3">
       {state.status === 'loading' ? <LoadingState title="Loading persona metrics" /> : null}
       {state.status === 'error' ? <ErrorState title="Could not load persona metrics" error={state.error} /> : null}
       {data ? <>
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat label="Posted" value={data.findings.posted} />
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <Stat label="Posted findings" value={data.findings.posted} />
           <Stat label="Failed" value={data.findings.failed} />
+          <Stat label="Comments with feedback" value={data.acceptance.feedback} />
           <Stat label="Accepted" value={`${percent(data.acceptance.acceptanceRate)} (${data.acceptance.accepted}/${data.acceptance.actionable})`} />
           <Stat label="Resolved" value={`${percent(data.resolution.resolutionRate)} (${data.resolution.resolved}/${data.resolution.resolvable})`} />
         </dl>

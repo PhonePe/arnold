@@ -39,7 +39,7 @@ HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def send_callback(shared, status, summary=None, groups=None, error_message=None,
-                  comment_assessment_status=None, assessed_comment_count=0):
+                  comment_assessment_status=None, comment_assessments=None):
     arnold_url = shared.get("arnold_url")
     hostname = urlparse(arnold_url).hostname if arnold_url else None
     if shared.get("dry_run"):
@@ -54,7 +54,8 @@ def send_callback(shared, status, summary=None, groups=None, error_message=None,
         "groups": groups or [],
         "errorMessage": error_message,
         "commentAssessmentStatus": comment_assessment_status,
-        "assessedCommentCount": assessed_comment_count,
+        "assessedCommentCount": len(comment_assessments or []),
+        "commentAssessments": comment_assessments,
         "usage": usage_summary(),
     }
     response = requests.put(
@@ -405,13 +406,13 @@ class OrganizeSmartDiff(Node):
         shared.update(exec_res)
 
 
-def send_comment_assessments(shared):
+def build_comment_assessments(shared):
     comments = shared.get("previous_review_comments", [])
     results = shared.get("comment_analysis_results", [])
     if not shared.get("comment_fetch_succeeded") or not shared.get("comment_analysis_succeeded"):
         raise RuntimeError("comment assessment did not complete")
     if not comments:
-        return 0
+        return []
 
     result_by_id = {result.get("comment_id"): result for result in results}
     if len(result_by_id) != len(comments):
@@ -422,47 +423,14 @@ def send_comment_assessments(shared):
         if not result:
             raise RuntimeError(f"missing assessment for comment-{index}")
         assessed.append({
-            "note_id": comment["note_id"],
-            "discussion_id": comment["discussion_id"],
-            "comment_type": "inline",
-            "has_suggestion": "```suggestion" in comment.get("body", ""),
+            "noteId": comment["note_id"],
+            "discussionId": comment["discussion_id"],
+            "hasSuggestion": "```suggestion" in comment.get("body", ""),
             "status": result["status"],
             "score": result["score"],
             "reasoning": result.get("reasoning", ""),
-            "priority": "medium",
-            "comment_category": "general",
         })
-
-    payload = {
-        "metadata": {
-            "project_id": shared["project_id"],
-            "mr_id": shared["merge_request_id"],
-            "mr_iid": shared["merge_request_iid"],
-            "mr_author_id": shared["mr_author_id"],
-            "assessed_sha": shared["expected_head_sha"],
-        },
-        "comments": assessed,
-    }
-    if shared.get("dry_run"):
-        return len(assessed)
-
-    arnold_url = shared["arnold_url"]
-    hostname = urlparse(arnold_url).hostname
-    response = requests.post(
-        f"{arnold_url.rstrip('/')}/review-feedback/v1/ingest",
-        json=payload,
-        headers={} if hostname in {"localhost", "127.0.0.1", "::1"} else {
-            "Authorization": ArnoldAuth.get_auth_token()
-        },
-        timeout=30,
-    )
-    response.raise_for_status()
-    body = response.json()
-    saved = body.get("response") if isinstance(body, dict) and "success" in body else body
-    if saved != len(assessed):
-        raise RuntimeError(f"Arnold persisted {saved} of {len(assessed)} comment assessments")
-    logger.info("Arnold persisted %d comment assessments", saved)
-    return saved
+    return assessed
 
 
 class GenerateSmartDiffArtifacts(Node):
@@ -483,22 +451,25 @@ class GenerateSmartDiffArtifacts(Node):
             branch = shared.copy()
             try:
                 FetchMRReviewStatus().run(branch)
+                if len(branch.get("previous_review_comments", [])) > 1000:
+                    logger.warning("Skipping comment assessment: Smart Diff callback accepts at most 1000 comments")
+                    return "failed", None
                 AnalyzePreviousCommentStatus(max_retries=2, wait=10).run(branch)
-                return "completed", send_comment_assessments(branch)
+                return "completed", build_comment_assessments(branch)
             except Exception as error:
                 logger.exception("Comment assessment failed")
-                return "failed", 0
+                return "failed", None
 
         with ThreadPoolExecutor(max_workers=2) as executor:
             story = executor.submit(generate_story)
             assessment = executor.submit(assess_comments)
             summary, groups = story.result()
-            assessment_status, assessed_count = assessment.result()
+            assessment_status, assessments = assessment.result()
         return {
             "smart_diff_summary": summary,
             "smart_diff_groups": groups,
             "comment_assessment_status": assessment_status,
-            "assessed_comment_count": assessed_count,
+            "comment_assessments": assessments,
         }
 
     def post(self, shared, prep_res, exec_res):
@@ -514,5 +485,5 @@ class CompleteSmartDiff(Node):
         send_callback(
             shared, "completed", shared["smart_diff_summary"], shared["smart_diff_groups"],
             comment_assessment_status=shared["comment_assessment_status"],
-            assessed_comment_count=shared["assessed_comment_count"],
+            comment_assessments=shared["comment_assessments"],
         )

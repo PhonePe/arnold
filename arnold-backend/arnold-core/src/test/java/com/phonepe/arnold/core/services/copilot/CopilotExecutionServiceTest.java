@@ -18,6 +18,7 @@ package com.phonepe.arnold.core.services.copilot;
 
 import com.phonepe.arnold.core.ArnoldCoreConfiguration;
 import com.phonepe.arnold.core.exception.ArnoldError;
+import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.analysis.AnalysisRun;
 import com.phonepe.arnold.core.model.copilot.CopilotExecutionGrant;
 import com.phonepe.arnold.core.storage.aerospike.*;
@@ -27,6 +28,7 @@ import org.mockito.ArgumentCaptor;
 import java.util.Map;
 import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class CopilotExecutionServiceTest {
@@ -38,19 +40,21 @@ class CopilotExecutionServiceTest {
         final var connections = mock(CopilotConnectionService.class);
         final var grants = mock(AerospikeCopilotExecutionGrantStore.class);
         final var runs = mock(AerospikeAnalysisRunStore.class);
+        final var catalog = mock(com.phonepe.arnold.core.services.AnalysisExecutionService.class);
         final var service = new CopilotExecutionService(config, connections, grants, runs,
-                mock(AerospikeGroupAnalysisRunStore.class), mock(AerospikeSmartDiffStore.class), mock(com.phonepe.arnold.core.services.AnalysisExecutionService.class));
+                mock(AerospikeGroupAnalysisRunStore.class), mock(AerospikeSmartDiffStore.class), catalog);
         final var run = mock(AnalysisRun.class);
         when(run.id()).thenReturn("run");
         when(run.invokedBy()).thenReturn("alice");
         when(run.createdAt()).thenReturn(System.currentTimeMillis());
         when(run.status()).thenReturn("running");
         when(run.execution()).thenReturn(new com.phonepe.arnold.models.analysis.ExecutionOptions("copilot", "selected-model"));
+        when(catalog.resolveModel("alice", run.execution())).thenReturn("selected-model");
         when(runs.get("run")).thenReturn(Optional.of(run));
         when(connections.executionConnectionId("alice")).thenReturn("connection");
         when(connections.executionToken("alice", "connection"))
                 .thenReturn(new CopilotExecutionTokenResponse("oauth-secret", null));
-        final var variables = service.pipelineVariables(Map.of("WORKFLOW", "improve", "ARNOLD_RUN_ID", "run"));
+        final var variables = service.pipelineVariables(Map.of("WORKFLOW", "improve", "ARNOLD_RUN_ID", "run"), null);
         final var key = variables.get(CopilotExecutionService.KEY_VARIABLE);
         assertEquals(43, key.length());
         assertEquals("copilot", variables.get("CLIO_HARNESS"));
@@ -76,8 +80,6 @@ class CopilotExecutionServiceTest {
         service.revoke(variables);
         verify(grants).delete(grant.id());
         config.getCopilotConfiguration().setJobTokenExchangeEnabled(false);
-        assertEquals(Map.of("WORKFLOW", "smart_diff"), service.pipelineVariables(
-                Map.of("WORKFLOW", "smart_diff", "ARNOLD_COPILOT_OWNER", "alice")));
         assertThrows(ArnoldError.class, () -> service.exchange(key));
     }
     @Test
@@ -89,8 +91,11 @@ class CopilotExecutionServiceTest {
         final var grants = mock(AerospikeCopilotExecutionGrantStore.class);
         final var groups = mock(AerospikeGroupAnalysisRunStore.class);
         final var stories = mock(AerospikeSmartDiffStore.class);
+        final var catalog = mock(com.phonepe.arnold.core.services.AnalysisExecutionService.class);
+        final var selection = new com.phonepe.arnold.models.analysis.ExecutionOptions("copilot", "selected-model");
+        when(catalog.resolveModel("alice", selection)).thenReturn(selection.model());
         final var service = new CopilotExecutionService(config, connections, grants,
-                mock(AerospikeAnalysisRunStore.class), groups, stories, mock(com.phonepe.arnold.core.services.AnalysisExecutionService.class));
+                mock(AerospikeAnalysisRunStore.class), groups, stories, catalog);
         when(connections.executionConnectionId("alice")).thenReturn("connection");
         when(connections.executionToken("alice", "connection"))
                 .thenReturn(new CopilotExecutionTokenResponse("token", null));
@@ -98,12 +103,16 @@ class CopilotExecutionServiceTest {
         final var result = mock(com.phonepe.arnold.models.analysis.GroupAnalysisResponse.class);
         when(group.id()).thenReturn("group");
         when(group.invokedBy()).thenReturn("alice");
+        when(group.context()).thenReturn(new com.phonepe.arnold.models.analysis.GroupAnalysisResponse.StartRequest(
+                null, null, null, null, selection));
         when(group.result()).thenReturn(result);
         when(group.executionStartedAt()).thenReturn(System.currentTimeMillis());
         when(result.executionId()).thenReturn("execution");
         when(result.runStatus()).thenReturn("queued");
         when(groups.get("group")).thenReturn(Optional.of(group));
         final var story = mock(com.phonepe.arnold.core.model.review.SmartDiffRecord.class);
+        when(story.execution()).thenReturn(selection);
+        when(story.requestedBy()).thenReturn("alice");
         when(story.executionId()).thenReturn("execution");
         when(story.status()).thenReturn("running");
         when(story.updatedAt()).thenReturn(System.currentTimeMillis());
@@ -113,8 +122,9 @@ class CopilotExecutionServiceTest {
                 Map.of("WORKFLOW", "group_review", "ARNOLD_RUN_ID", "group", "EXECUTION_ID", "execution"),
                 Map.of("WORKFLOW", "smart_diff", "PROJECT_ID", "10", "MR_IID", "12", "EXPECTED_HEAD_SHA", "head",
                         "EXECUTION_ID", "execution", "ARNOLD_COPILOT_OWNER", "alice"))) {
-            final var issued = service.pipelineVariables(variables);
+            final var issued = service.pipelineVariables(variables, null);
             assertFalse(issued.containsKey("ARNOLD_COPILOT_OWNER"));
+            assertEquals(selection.model(), issued.get("CLIO_LLM_MODEL"));
             final var key = issued.get(CopilotExecutionService.KEY_VARIABLE);
             final var saved = ArgumentCaptor.forClass(CopilotExecutionGrant.class);
             verify(grants, atLeastOnce()).create(saved.capture());
@@ -136,9 +146,11 @@ class CopilotExecutionServiceTest {
         final var grants = mock(AerospikeCopilotExecutionGrantStore.class);
         final var runs = mock(AerospikeAnalysisRunStore.class);
         final var groups = mock(AerospikeGroupAnalysisRunStore.class);
-        final var service = new CopilotExecutionService(config, connections, grants, runs,
-                groups, mock(AerospikeSmartDiffStore.class), mock(com.phonepe.arnold.core.services.AnalysisExecutionService.class));
-        final var selection = new com.phonepe.arnold.models.analysis.ExecutionOptions("opencode", "openai/gpt-4.1");
+        final var stories = mock(AerospikeSmartDiffStore.class);
+        final var catalog = mock(com.phonepe.arnold.core.services.AnalysisExecutionService.class);
+        final var service = new CopilotExecutionService(config, connections, grants, runs, groups, stories, catalog);
+        final var selection = new com.phonepe.arnold.models.analysis.ExecutionOptions("opencode", "openai/model");
+        when(catalog.resolveModel(any(), eq(selection))).thenReturn(selection.model());
         final var run = mock(AnalysisRun.class);
         when(run.execution()).thenReturn(selection);
         when(runs.get("run")).thenReturn(Optional.of(run));
@@ -146,19 +158,36 @@ class CopilotExecutionServiceTest {
         when(group.context()).thenReturn(new com.phonepe.arnold.models.analysis.GroupAnalysisResponse.StartRequest(
                 null, null, null, null, selection));
         when(groups.get("run")).thenReturn(Optional.of(group));
+        final var story = mock(com.phonepe.arnold.core.model.review.SmartDiffRecord.class);
+        when(story.execution()).thenReturn(selection);
+        when(story.requestedBy()).thenReturn("alice");
+        when(stories.get(com.phonepe.arnold.core.model.review.SmartDiffRecord.key(com.phonepe.arnold.core.model.vcs.VersionControlProviderType.GITLAB, 10, 12, "head")))
+                .thenReturn(Optional.of(story));
         for (var enabled : java.util.List.of(true, false)) {
             config.getCopilotConfiguration().setJobTokenExchangeEnabled(enabled);
-            for (var workflow : java.util.List.of("improve", "group_review")) {
-                final var variables = service.pipelineVariables(Map.of("WORKFLOW", workflow, "ARNOLD_RUN_ID", "run"));
+            for (var input : java.util.List.of(
+                    Map.of("WORKFLOW", "improve", "ARNOLD_RUN_ID", "run"),
+                    Map.of("WORKFLOW", "group_review", "ARNOLD_RUN_ID", "run"),
+                    Map.of("WORKFLOW", "smart_diff", "PROJECT_ID", "10", "MR_IID", "12", "EXPECTED_HEAD_SHA", "head",
+                            "EXECUTION_ID", "execution", "ARNOLD_COPILOT_OWNER", "alice"))) {
+                final var variables = service.pipelineVariables(input, null);
                 assertEquals("opencode", variables.get("CLIO_HARNESS"));
-                assertEquals("openai/gpt-4.1", variables.get("CLIO_OPENCODE_MODEL"));
+                assertEquals(selection.model(), variables.get("CLIO_OPENCODE_MODEL"));
                 assertEquals("true", variables.get("CLIO_DISABLE_FALLBACK"));
                 assertFalse(variables.containsKey(CopilotExecutionService.KEY_VARIABLE));
             }
         }
         verifyNoInteractions(connections, grants);
+        final var useDefault = new com.phonepe.arnold.models.analysis.ExecutionOptions("opencode", null);
+        when(run.execution()).thenReturn(useDefault);
+        when(catalog.resolveModel(any(), eq(useDefault))).thenReturn("openai/LLM_ALLOWED");
+        assertEquals("openai/LLM_ALLOWED", service.pipelineVariables(
+                Map.of("WORKFLOW", "improve", "ARNOLD_RUN_ID", "run"), null).get("CLIO_OPENCODE_MODEL"));
         when(run.execution()).thenReturn(new com.phonepe.arnold.models.analysis.ExecutionOptions("copilot", "model"));
-        assertThrows(ArnoldError.class, () -> service.pipelineVariables(Map.of("WORKFLOW", "improve", "ARNOLD_RUN_ID", "run")));
+        assertThrows(ArnoldError.class, () -> service.pipelineVariables(Map.of("WORKFLOW", "improve", "ARNOLD_RUN_ID", "run"), null));
+        when(catalog.resolveModel(any(), eq(selection))).thenThrow(ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build());
+        assertThrows(ArnoldError.class, () -> service.pipelineVariables(Map.of("WORKFLOW", "smart_diff", "PROJECT_ID", "10",
+                "MR_IID", "12", "EXPECTED_HEAD_SHA", "head", "EXECUTION_ID", "execution", "ARNOLD_COPILOT_OWNER", "alice"), null));
     }
 
     @Test
@@ -179,14 +208,11 @@ class CopilotExecutionServiceTest {
         when(run.status()).thenReturn("running");
         when(run.execution()).thenReturn(new com.phonepe.arnold.models.analysis.ExecutionOptions("copilot", null));
         when(runs.get("run")).thenReturn(Optional.of(run));
-        when(catalog.validated(eq("alice"), any())).thenReturn(new com.phonepe.arnold.models.analysis.HarnessOption(
-                "copilot", "GitHub Copilot", true, "ok", java.util.List.of(
-                        new com.phonepe.arnold.models.analysis.HarnessOption.Model("other", "Other", false),
-                        new com.phonepe.arnold.models.analysis.HarnessOption.Model("preferred", "Preferred", true))));
+        when(catalog.resolveModel("alice", run.execution())).thenReturn("preferred");
         when(connections.executionConnectionId("alice")).thenReturn("connection");
         when(connections.executionToken("alice", "connection"))
                 .thenReturn(new CopilotExecutionTokenResponse("oauth-secret", null));
-        final var variables = service.pipelineVariables(Map.of("WORKFLOW", "improve", "ARNOLD_RUN_ID", "run"));
+        final var variables = service.pipelineVariables(Map.of("WORKFLOW", "improve", "ARNOLD_RUN_ID", "run"), null);
         assertEquals("copilot", variables.get("CLIO_HARNESS"));
         assertEquals("preferred", variables.get("CLIO_LLM_MODEL"));
     }

@@ -16,6 +16,14 @@
 
 package com.phonepe.arnold.core.services.impl;
 
+import com.aerospike.client.AerospikeException;
+import com.aerospike.client.Bin;
+import com.aerospike.client.IAerospikeClient;
+import com.aerospike.client.ResultCode;
+import com.aerospike.client.policy.RecordExistsAction;
+import com.aerospike.client.policy.WritePolicy;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.livetheoogway.crudstore.aerospike.NamespaceSet;
 import com.livetheoogway.crudstore.core.ConcurrentUpdateException;
 import com.phonepe.arnold.core.cluster.ClusterNodeIdentity;
 import com.phonepe.arnold.core.model.cluster.ClusterControlRecord;
@@ -23,6 +31,7 @@ import com.phonepe.arnold.core.model.sync.UserSyncMode;
 import com.phonepe.arnold.core.services.LeaderElectionService;
 import com.phonepe.arnold.core.storage.ClusterControlStore;
 import com.phonepe.arnold.core.storage.VersionedValue;
+import com.phonepe.arnold.core.storage.aerospike.AerospikeClusterControlStore;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -32,12 +41,28 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ClusterControlServicesTest {
+    @Test
+    void duplicateClusterControlCreateUsesCreateOnlyAndReportsConflict() {
+        final var client = mock(IAerospikeClient.class);
+        when(client.getWritePolicyDefault()).thenReturn(new WritePolicy());
+        final var store = new AerospikeClusterControlStore(client, new NamespaceSet("arnold", "test"), new ObjectMapper());
+        doThrow(new AerospikeException(ResultCode.KEY_EXISTS_ERROR)).when(client)
+                .put(argThat(policy -> policy.recordExistsAction == RecordExistsAction.CREATE_ONLY),
+                        any(), any(Bin.class));
+        assertThrows(ConcurrentUpdateException.class,
+                () -> store.create(new ClusterControlRecord("setting:test", "SETTING", "{}", null, 0, 1)));
+    }
+
     @Nested
     class LeaderElection {
         @Test

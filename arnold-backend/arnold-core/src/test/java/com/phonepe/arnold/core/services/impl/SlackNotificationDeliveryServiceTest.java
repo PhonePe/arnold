@@ -36,6 +36,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -70,14 +71,15 @@ class SlackNotificationDeliveryServiceTest {
 
     private UserNotificationCreated event(final NotificationType type) {
         return new UserNotificationCreated("id-1",
-                new UserNotification("id-1", "user-1", type, "AI review completed", "gitlab:17352:85",
+                new UserNotification("id-1", "user-1", type, "AI review completed",
+                        "gitlab:17352:85\n11 comments posted\nPersonas: Security",
                         "analysis", "run-1", "/history?runId=run-1", false, 0, 10), 10);
     }
 
     private UserNotificationCreated smartDiffEvent() {
         return new UserNotificationCreated("id-1",
                 new UserNotification("id-1", "user-1", NotificationType.ANALYSIS_FINISHED,
-                        "Smart diff review completed", "Smart diff analysis finished",
+                        "Smart diff review failed", "pipeline 991 failed: connect timed out to runner.example:9000",
                         "smart_diff", "smart-diff:gitlab:17352:85:abc123",
                         "/review?provider=GITLAB&repositoryId=17352&number=85", false, 0, 10), 10);
     }
@@ -91,21 +93,14 @@ class SlackNotificationDeliveryServiceTest {
     void testAnalysisFinishedSendsBlockMessageWithButton() {
         final var mr = new com.phonepe.arnold.core.model.vcs.ChangeRequestRecord(
                 "gitlab:17352:85", com.phonepe.arnold.core.model.vcs.VersionControlProviderType.GITLAB,
-                "17352", null, 85L, "acme/arnold", "Add slack notifications", null, null,
-                null, null, null, "opened", null, false, null, null,
+                "17352", null, 85L, "acme/arnold", "Add <slack> notifications", null,
+                "https://gitlab/acme/arnold/-/merge_requests/85", "feature", "main", null, "opened", null, false,
+                null, "Jane Doe",
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
                 0, 0, 0, false, false, 0, 0, false);
         when(changeRequestStore.get("gitlab:17352:85")).thenReturn(Optional.of(mr));
         newService(true, user());
-        final var lookup = new UsersLookupByEmailResponse();
-        lookup.setOk(true);
-        final var slackUser = new User();
-        slackUser.setId("U123");
-        lookup.setUser(slackUser);
-        when(slack.usersLookupByEmail("user@example.com")).thenReturn(lookup);
-        final var post = new ChatPostMessageResponse();
-        post.setOk(true);
-        when(slack.chatPostBlockMessage(anyString(), anyList())).thenReturn(post);
+        stubSlackUser();
 
         signals.publish(event(NotificationType.ANALYSIS_FINISHED));
 
@@ -120,9 +115,53 @@ class SlackNotificationDeliveryServiceTest {
         final var captor = org.mockito.ArgumentCaptor.forClass(java.util.List.class);
         verify(slack).chatPostBlockMessage(eq("U123"), captor.capture());
         final var section = (com.slack.api.model.block.SectionBlock) captor.getValue().get(1);
-        assertTrue(section.getText().getText().contains("acme/arnold !85"),
-                "section should contain repo and MR number: " + section.getText().getText());
-        assertTrue(section.getText().getText().contains("Add slack notifications"));
+        assertEquals("*<https://gitlab/acme/arnold/-/merge_requests/85|acme/arnold !85>* — Add &lt;slack&gt; notifications"
+                + "\n11 comments posted\nPersonas: Security",
+                section.getText().getText());
+    }
+
+    @Test
+    void testUnknownMergeRequestBoldsOnlyHeadline() {
+        when(changeRequestStore.get(anyString())).thenReturn(Optional.empty());
+        newService(true, user());
+        stubSlackUser();
+
+        signals.publish(event(NotificationType.ANALYSIS_FINISHED));
+
+        final var captor = org.mockito.ArgumentCaptor.forClass(java.util.List.class);
+        await().untilAsserted(() -> verify(slack).chatPostBlockMessage(eq("U123"), captor.capture()));
+        final var section = (com.slack.api.model.block.SectionBlock) captor.getValue().get(1);
+        assertEquals("*gitlab:17352:85*\n11 comments posted\nPersonas: Security", section.getText().getText());
+    }
+
+    @Test
+    void testLongSummaryIsTruncatedWithoutSplittingEscapes() {
+        when(changeRequestStore.get(anyString())).thenReturn(Optional.empty());
+        newService(true, user());
+        stubSlackUser();
+
+        signals.publish(new UserNotificationCreated("id-1",
+                new UserNotification("id-1", "user-1", NotificationType.ANALYSIS_FINISHED, "Analysis failed",
+                        "gitlab:17352:85\nReason: " + "&".repeat(1000),
+                        "analysis", "run-1", "/history?runId=run-1", false, 0, 10), 10));
+
+        final var captor = org.mockito.ArgumentCaptor.forClass(java.util.List.class);
+        await().untilAsserted(() -> verify(slack).chatPostBlockMessage(eq("U123"), captor.capture()));
+        final var text = ((com.slack.api.model.block.SectionBlock) captor.getValue().get(1)).getText().getText();
+        assertTrue(text.length() <= SlackNotificationDeliveryService.MAX_SECTION_TEXT_CHARS);
+        assertTrue(text.endsWith("&amp;…"), text.substring(text.length() - 10));
+    }
+
+    private void stubSlackUser() {
+        final var lookup = new UsersLookupByEmailResponse();
+        lookup.setOk(true);
+        final var slackUser = new User();
+        slackUser.setId("U123");
+        lookup.setUser(slackUser);
+        when(slack.usersLookupByEmail("user@example.com")).thenReturn(lookup);
+        final var post = new ChatPostMessageResponse();
+        post.setOk(true);
+        when(slack.chatPostBlockMessage(anyString(), anyList())).thenReturn(post);
     }
 
     @Test
@@ -151,7 +190,8 @@ class SlackNotificationDeliveryServiceTest {
             final var captor = org.mockito.ArgumentCaptor.forClass(java.util.List.class);
             verify(slack).chatPostBlockMessage(eq("U123"), captor.capture());
             final var section = (com.slack.api.model.block.SectionBlock) captor.getValue().get(1);
-            assertTrue(section.getText().getText().contains("acme/arnold !85"));
+            assertEquals("*acme/arnold !85* — Add slack notifications\n"
+                    + SlackNotificationDeliveryService.SMART_DIFF_FAILURE, section.getText().getText());
         });
     }
 

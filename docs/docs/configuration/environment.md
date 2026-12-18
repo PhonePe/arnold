@@ -67,6 +67,7 @@ defaults come from `arnold-backend/arnold-server/config/local.yml`.
 |---|---|---|---|
 | `ARNOLD_REPOSITORY_SYNC_ENABLED` | B | `true` | Periodically import every open PR/MR |
 | `ARNOLD_REPOSITORY_SYNC_INTERVAL_SECONDS` | B | `300` | Interval |
+| `ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED` | B | `false` | Seed the catalog from stored changes; enable only after all backend replicas have been upgraded |
 | `ARNOLD_GITLAB_SYNC_GROUPS` | B | | Comma-separated GitLab group ids/paths; empty = all of the service token's projects |
 
 ## LLM

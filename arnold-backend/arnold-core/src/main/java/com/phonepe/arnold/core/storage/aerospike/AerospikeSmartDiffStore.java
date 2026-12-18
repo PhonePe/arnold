@@ -17,15 +17,18 @@
 package com.phonepe.arnold.core.storage.aerospike;
 
 import com.aerospike.client.IAerospikeClient;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.livetheoogway.crudstore.aerospike.AerospikeStore;
 import com.livetheoogway.crudstore.aerospike.DefaultErrorHandler;
 import com.livetheoogway.crudstore.aerospike.NamespaceSet;
+import com.livetheoogway.crudstore.aerospike.RecordDetails;
 import com.phonepe.arnold.core.guice.bindings.AerospikeSets;
 import com.phonepe.arnold.core.model.review.SmartDiffRecord;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import java.util.List;
 
 @Singleton
 public class AerospikeSmartDiffStore extends AerospikeStore<SmartDiffRecord> {
@@ -36,6 +39,13 @@ public class AerospikeSmartDiffStore extends AerospikeStore<SmartDiffRecord> {
                                    final @AerospikeSets.Review NamespaceSet namespaceSet,
                                    final ObjectMapper mapper) {
         super(client, namespaceSet, mapper, SmartDiffRecord.class, new DefaultErrorHandler<>());
+    }
+
+    @Override
+    protected RecordDetails recordDetails(final SmartDiffRecord item, final List<String> refs)
+            throws JsonProcessingException {
+        return super.recordDetails(item, item.assessmentKeys().isEmpty() ? refs
+                : List.of(item.id().substring(0, item.id().lastIndexOf(':') + 1)));
     }
 
     @Override

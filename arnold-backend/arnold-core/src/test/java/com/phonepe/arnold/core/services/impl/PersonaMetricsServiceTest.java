@@ -19,18 +19,27 @@ package com.phonepe.arnold.core.services.impl;
 import com.phonepe.columbus.search.aggregation.Aggregation;
 import com.phonepe.columbus.search.aggregation.bucket.FiltersAggregation;
 import com.phonepe.columbus.search.aggregation.bucket.TermsAggregation;
+import com.phonepe.columbus.search.aggregator.Aggregator;
+import com.phonepe.columbus.search.aggregator.bucket.FiltersAggregator;
+import com.phonepe.columbus.search.query.Query;
+import com.phonepe.columbus.search.query.compound.BoolQuery;
+import com.phonepe.columbus.search.query.term.FieldExistsQuery;
+import com.phonepe.columbus.search.query.term.RangeQuery;
+import com.phonepe.columbus.search.query.term.TermQuery;
 import com.phonepe.columbus.storage.models.result.SearchResult;
 import com.phonepe.arnold.core.elastic.ESStorageManager;
 import com.phonepe.arnold.core.elastic.SearchIndexReferences;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.models.persona.PersonaMetricsResponse;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
 
 import static com.phonepe.arnold.core.common.Constants.INDEX_REFERENCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -40,6 +49,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 class PersonaMetricsServiceTest {
     private static final long MONDAY = 1_767_571_200_000L; // 2026-01-05T00:00:00Z
@@ -54,19 +64,32 @@ class PersonaMetricsServiceTest {
                         "status", terms(Map.of("posted", 8L, "failed", 2L)),
                         "findingVersions", terms(Map.of("2", 7L, "1", 3L)),
                         "weeks", filters(Map.of("week_0", bucket(6, Map.of()), "week_1", bucket(4, Map.of())))))));
+        final var acceptance = terms(Map.of("applied", 2L, "partially_applied", 1L, "not_applicable", 2L,
+                "ignored", 1L));
         stub(INDEX_REFERENCE, "feedback", Map.of("feedback", bucket(6, Map.of(
-                "acceptance", terms(Map.of("applied", 3L, "not_applicable", 2L, "ignored", 1L)),
+                "acceptance", acceptance,
                 "versions", TermsAggregation.builder().name("versions").buckets(List.of(
-                        TermsAggregation.Bucket.builder().key(2L).count(6).aggregations(Map.of("acceptance",
-                                terms(Map.of("applied", 3L, "not_applicable", 2L, "ignored", 1L)))).build())).build(),
-                "weeks", filters(Map.of("week_0", bucket(6, Map.of("acceptance",
-                        terms(Map.of("applied", 3L, "not_applicable", 2L, "ignored", 1L))))))))));
+                        TermsAggregation.Bucket.builder().key(2L).count(6)
+                                .aggregations(Map.of("acceptance", acceptance)).build())).build(),
+                "weeks", filters(Map.of("week_0", bucket(6, Map.of("acceptance", acceptance))))))));
         stub(SearchIndexReferences.COMMENTS, "comments", Map.of("comments", bucket(8, Map.of("resolvable",
                 filters(Map.of("resolvable", bucket(8, Map.of("resolved",
                         filters(Map.of("resolved", bucket(6, Map.of())))))))))));
 
         final var response = service.metrics("netra", MONDAY, MONDAY + 14 * ReviewFeedbackMetricsService.DAY_MS);
 
+        final var feedback = assertFeedbackQuery(response.from(), response.to());
+        final var weeks = (FiltersAggregator) feedback.getSubAggregators().stream()
+                .filter(aggregator -> "weeks".equals(aggregator.getName())).findFirst().orElseThrow();
+        final var firstWeek = (RangeQuery) weeks.getFilters().get("week_0");
+        final var secondWeek = (RangeQuery) weeks.getFilters().get("week_1");
+        assertEquals(response.from(), firstWeek.getFrom());
+        assertEquals(firstWeek.getTo(), secondWeek.getFrom());
+        for (final var filter : weeks.getFilters().values()) {
+            final var week = (RangeQuery) filter;
+            assertEquals("noteCreatedAt", week.getField());
+            assertFalse(week.includeUpper());
+        }
         assertEquals(4, response.runs());
         assertEquals(new PersonaMetricsResponse.Findings(10, 8, 2), response.findings());
         assertEquals(new PersonaMetricsResponse.Acceptance(6, 3, 4, 75.0), response.acceptance());
@@ -96,6 +119,7 @@ class PersonaMetricsServiceTest {
 
         final var response = service.summary(MONDAY, MONDAY + ReviewFeedbackMetricsService.DAY_MS);
 
+        assertFeedbackQuery(response.from(), response.to());
         assertEquals(2, response.personas().size());
         assertEquals("netra", response.personas().get(0).personaId());
         assertEquals(3, response.personas().get(0).runs());
@@ -138,6 +162,22 @@ class PersonaMetricsServiceTest {
 
         assertThrows(IllegalStateException.class,
                 () -> service.summary(MONDAY, MONDAY + ReviewFeedbackMetricsService.DAY_MS));
+    }
+
+    @SuppressWarnings("unchecked")
+    private FiltersAggregator assertFeedbackQuery(final long from, final long to) {
+        final var query = ArgumentCaptor.forClass(Query.class);
+        final ArgumentCaptor<List<Aggregator>> aggregators = ArgumentCaptor.forClass(List.class);
+        verify(storageManager).search(eq(INDEX_REFERENCE), query.capture(), any(), anyList(), aggregators.capture(),
+                eq(0), eq(0));
+        assertEquals(List.of(
+                RangeQuery.builder().field("noteCreatedAt").from(from).to(to).includeUpper(false).build(),
+                FieldExistsQuery.builder().field("position").build(),
+                BoolQuery.builder().shouldClauses(List.of(
+                        TermQuery.builder().field("origin.keyword").value("arnold").build(),
+                        FieldExistsQuery.builder().field("analysisRunId").build())).minimumMatch("1").build()),
+                ((BoolQuery) query.getValue()).getFilterClauses());
+        return (FiltersAggregator) aggregators.getValue().get(0);
     }
 
     private void stub(final String index, final String name, final Map<String, FiltersAggregation.Bucket> buckets) {

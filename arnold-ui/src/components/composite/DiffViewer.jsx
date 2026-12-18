@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { parsePatchFiles } from '@pierre/diffs';
 import { CodeView } from '@pierre/diffs/react';
-import { Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Gitlab, Maximize2, MessageSquare, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, SlidersHorizontal } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Gitlab, Maximize2, MessageSquare, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { MenuDropdown } from '@/components/ui/MenuDropdown';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -45,6 +45,7 @@ import { focusFileDiff } from '@/lib/persona-diff.mjs';
 import { applyFocusAreas, createSmartDiffFixture, reconcileSmartGroups, trimStoryFileContext } from '@/lib/smart-diff.mjs';
 
 const DIFF_PREFERENCES_KEY = 'arnold.review.diff-preferences';
+const STORY_EXECUTION_KEY = 'arnold.review.story-execution';
 const SMART_DIFF_TIMEOUT_MS = 135 * 60 * 1000;
 const delayForAttempt = (attempt) => attempt <= 5 ? 2000 : attempt <= 20 ? 5000 : 10000;
 const SMART_DIFF_FIXTURE = process.env.NEXT_PUBLIC_SMART_DIFF_FIXTURE === 'true';
@@ -124,6 +125,8 @@ export function DiffViewer({ patch, discussions = [], headSha = null, baseSha = 
   const [smartLoading, setSmartLoading] = useState(false);
   const [smartRefreshToken, setSmartRefreshToken] = useState(0);
   const [executionOptions, setExecutionOptions] = useState(null);
+  const [executionError, setExecutionError] = useState(null);
+  const [executionCatalogVersion, setExecutionCatalogVersion] = useState(0);
   const smartHeadSha = smartDiff?.headSha;
   const smartStatus = smartDiff?.status;
   const smartTimedOut = smartHeadSha === headSha && ['queued', 'running'].includes(smartStatus)
@@ -210,7 +213,7 @@ export function DiffViewer({ patch, discussions = [], headSha = null, baseSha = 
   const executionGate = SMART_DIFF_FIXTURE ? null : executionIssue;
 
   useEffect(() => {
-    if (organizationMode !== 'smart' || SMART_DIFF_FIXTURE || executionOptions) return undefined;
+    if (organizationMode !== 'smart' || SMART_DIFF_FIXTURE || executionOptions || executionError) return undefined;
     const controller = new AbortController();
     fetchAnalysisExecutionOptions({ signal: controller.signal })
       .then((options) => {
@@ -218,9 +221,45 @@ export function DiffViewer({ patch, discussions = [], headSha = null, baseSha = 
         setExecutionOptions(options);
         setExecution((previous) => pickDefaultExecution(options, previous));
       })
-      .catch(() => { if (!controller.signal.aborted) setExecutionOptions([]); });
+      .catch((error) => { if (!controller.signal.aborted) setExecutionError(error); });
     return () => controller.abort();
-  }, [organizationMode, executionOptions]);
+  }, [organizationMode, executionOptions, executionError, executionCatalogVersion]);
+
+  const refreshExecutionOptions = useCallback(() => {
+    setExecutionOptions(null);
+    setExecutionError(null);
+    setExecutionCatalogVersion((version) => version + 1);
+  }, []);
+
+  // Settings opens in a new tab; reload the catalog when the user returns after fixing the connection.
+  const executionUnavailable = Boolean(executionError) || Boolean(executionOptions && !selectedHarness?.available);
+  useEffect(() => {
+    if (!executionUnavailable) return undefined;
+    const onVisible = () => { if (document.visibilityState === 'visible') refreshExecutionOptions(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [executionUnavailable, refreshExecutionOptions]);
+
+  const executionRestored = useRef(false);
+  useEffect(() => {
+    if (executionRestored.current) return;
+    executionRestored.current = true;
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(STORY_EXECUTION_KEY) || 'null');
+      if (saved?.harness) setHarness(saved.harness);
+      if (saved?.model) setModel(saved.model);
+    } catch {
+      // Ignore unavailable or malformed storage.
+    }
+  }, []);
+  useEffect(() => {
+    if (!executionRestored.current) return;
+    try {
+      window.sessionStorage.setItem(STORY_EXECUTION_KEY, JSON.stringify({ harness, model }));
+    } catch {
+      // Storage can be unavailable; selection still works for this page view.
+    }
+  }, [harness, model]);
   useEffect(() => {
     if (organizationMode !== 'smart' || !headSha) return undefined;
     const controller = new AbortController();
@@ -527,7 +566,12 @@ export function DiffViewer({ patch, discussions = [], headSha = null, baseSha = 
     {!SMART_DIFF_FIXTURE && executionOptions ? (
       <ExecutionPicker className={className} idPrefix={idPrefix} options={executionOptions} harness={harness} model={model} onChange={setExecution} disabled={smartLoading} size="sm" />
     ) : null}
-    {harness === 'copilot' && selectedHarness && !selectedHarness.available ? <p className="mt-3 text-sm text-bad" role="alert">Story generation needs a Copilot connection. <a className="text-accent-ink underline" href="/settings">Connect Copilot in Settings</a> first.</p> : null}
+    {!SMART_DIFF_FIXTURE && executionError ? <div className={`flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-sm text-bad ${className}`} role="alert"><span>Could not load harnesses and models.</span><Button size="xs" variant="secondary" onClick={refreshExecutionOptions}><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />Retry</Button></div> : null}
+    {!SMART_DIFF_FIXTURE && !executionOptions && !executionError ? <p className={`font-mono text-xs text-muted ${className}`} role="status">Loading available models…</p> : null}
+    {executionOptions && !selectedHarness?.available ? <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-sm text-bad" role="alert">
+      <span>Story generation needs an available model.{harness === 'copilot' ? <> <a className="text-accent-ink underline" href="/settings" target="_blank" rel="noopener noreferrer">Manage Copilot connection</a></> : null}</span>
+      <Button size="xs" variant="secondary" onClick={refreshExecutionOptions}><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />Retry</Button>
+    </div> : null}
   </>;
   if (parsed.error) return <ErrorState className={className} title="Could not render merge request diff" error={parsed.error} {...props} />;
   if (!parsed.items.length) return <EmptyState className={className} title="No source changes" description="GitLab returned no changed files for this merge request." {...props} />;

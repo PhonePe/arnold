@@ -341,10 +341,12 @@ export async function resetUserSyncCallbackObservation() {
   ));
 }
 
-export async function fetchReviewFeedbackMetrics({ from, to, filters = {}, ...options } = {}) {
+export async function fetchReviewFeedbackMetrics({ from, to, view, filters = {}, includeUsageOptions, ...options } = {}) {
   const query = new URLSearchParams();
   if (from) query.set('from', String(from));
   if (to) query.set('to', String(to));
+  if (view) query.set('view', view);
+  if (includeUsageOptions === false) query.set('includeUsageOptions', 'false');
   Object.entries(filters).forEach(([key, value]) => {
     if (value !== '' && value != null) query.set(key, String(value));
   });
@@ -466,8 +468,9 @@ export function fetchGroupAnalyses({ groupId, before, limit, ...options } = {}) 
   return request(`/group-analyses/v1${suffix}`, options);
 }
 
-export function fetchGroupAnalysis(runId, options = {}) {
-  return request(`/group-analyses/v1/${encodeURIComponent(runId)}`, options);
+export function fetchGroupAnalysis(runId, { verifyRevisions = true, ...options } = {}) {
+  const suffix = verifyRevisions ? '' : '?verifyRevisions=false';
+  return request(`/group-analyses/v1/${encodeURIComponent(runId)}${suffix}`, options);
 }
 
 export function retryGroupAnalysis(runId) {
@@ -485,6 +488,25 @@ export async function fetchAnalyses({ mergeRequestId, before, limit, ...options 
   if (limit) query.set('limit', String(limit));
   const suffix = query.size ? `?${query}` : '';
   return mapAnalysisListResponse(await request(`/analyses/v1${suffix}`, options));
+}
+
+export function fetchTargetAnalysisRuns(scope, targetId, options) {
+  return scope === 'group'
+    ? fetchGroupAnalyses({ ...options, groupId: targetId })
+    : fetchAnalyses({ ...options, mergeRequestId: targetId });
+}
+
+export async function fetchHistoryRun({ runId, changeRequestId }, { signal } = {}) {
+  if (!runId) {
+    const [run] = await fetchAnalyses({ mergeRequestId: changeRequestId, limit: 1, signal });
+    return run;
+  }
+  try {
+    return await fetchAnalysis(runId, { signal });
+  } catch (error) {
+    if (error.status !== 404 || signal?.aborted) throw error;
+    return fetchGroupAnalysis(runId, { signal });
+  }
 }
 
 export async function fetchPersonas(options = {}) {
@@ -635,7 +657,15 @@ export function disconnectCopilot() {
 }
 
 export function fetchAnalysisExecutionOptions(options = {}) {
-  return request('/analysis-execution/v1', options);
+  return request('/analysis-execution/v1', { ...options, cache: 'no-store' });
+}
+
+export function fetchExecutionModelSettings(options = {}) {
+  return request('/admin/v1/execution-models', { ...options, cache: 'no-store' });
+}
+
+export function saveExecutionModelPolicy(policy, revision) {
+  return request('/admin/v1/execution-models', { method: 'PUT', body: jsonBody({ ...policy, revision }) });
 }
 
 /** True when the Arnold backend could not be reached (still starting, restarting or down) rather than rejecting the request. */

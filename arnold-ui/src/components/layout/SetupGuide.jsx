@@ -101,7 +101,6 @@ function ForgeRow({ forge }) {
 }
 
 function StepBody({ step, onCopilotConnected }) {
-  const [copilotOpen, setCopilotOpen] = useState(false);
 
   if (step.id === 'source-control') {
     if (step.admin) {
@@ -151,18 +150,9 @@ function StepBody({ step, onCopilotConnected }) {
     return (
       <>
         <p className="mb-2.5 text-[13px] leading-6 text-muted">
-          {step.required
-            ? 'Analyses run on your personal Copilot account — no other review engine is available.'
-            : 'Optional: run analyses on your personal Copilot account instead of the shared review engine.'}
+          Connect your personal GitHub Copilot account to continue using Arnold.
         </p>
-        {copilotOpen ? (
-          <CopilotDeviceFlow onConnected={onCopilotConnected} />
-        ) : (
-          <Button size="sm" variant={step.required ? 'primary' : 'secondary'} onClick={() => setCopilotOpen(true)}>
-            <Github className="h-3.5 w-3.5" aria-hidden="true" />
-            Connect Copilot
-          </Button>
-        )}
+        <CopilotDeviceFlow onConnected={onCopilotConnected} />
       </>
     );
   }
@@ -251,7 +241,7 @@ export function SetupGuide({ open, guide, closable = true, onClose, onCopilotCon
             {guide.reconnect
               ? 'Your authorization expired or was revoked. Reconnect to continue — you will sign in and return here automatically.'
               : guide.blocking
-              ? 'Connect your source control account to start reviewing. You will sign in and return here automatically.'
+              ? 'Complete the required connections to continue.'
               : 'A few steps to get the most out of Arnold. You can reopen this guide from Home or Settings.'}
           </p>
           <ol className="mt-6 flex flex-col">

@@ -44,6 +44,7 @@ import java.util.Base64;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -97,15 +98,22 @@ public class UserMergeRequestServiceImpl implements UserMergeRequestService {
     public UserChangeRequest upsert(final String userId,
                                     final ChangeRequestRecord mergeRequest,
                                     final Set<MergeRequestRole> roles,
-                                    final long seenAt) {
+                                    final long seenAt,
+                                    final boolean submittedReview) {
         final var id = UserChangeRequest.key(userId, mergeRequest.id());
         for (var attempt = 0; attempt < MAX_UPDATE_ATTEMPTS; attempt++) {
             final var current = associationStore.getVersioned(id);
             final var firstSeenAt = current.map(item -> item.value().firstSeenAt())
                     .orElse(seenAt);
+            final var reviewed = submittedReview || current.map(item -> item.value().submittedReview()).orElse(false);
+            final var effectiveRoles = EnumSet.noneOf(MergeRequestRole.class);
+            effectiveRoles.addAll(roles);
+            if (reviewed) {
+                effectiveRoles.add(MergeRequestRole.REVIEWER);
+            }
             final var association = new UserChangeRequest(
-                    id, userId, mergeRequest.id(), roles, !roles.isEmpty() && !mergeRequest.projectArchived(),
-                    isOpen(mergeRequest), firstSeenAt, seenAt, mergeRequest.providerUpdatedAt());
+                    id, userId, mergeRequest.id(), effectiveRoles, !effectiveRoles.isEmpty() && !mergeRequest.projectArchived(),
+                    mergeRequest.isOpen(), firstSeenAt, seenAt, mergeRequest.providerUpdatedAt(), reviewed);
 
             if (current.isEmpty()) {
                 try {
@@ -292,10 +300,6 @@ public class UserMergeRequestServiceImpl implements UserMergeRequestService {
     private String encodeCursor(final int offset) {
         return Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(Integer.toString(offset).getBytes(StandardCharsets.UTF_8));
-    }
-
-    private boolean isOpen(final ChangeRequestRecord mergeRequest) {
-        return "opened".equalsIgnoreCase(mergeRequest.state()) || "open".equalsIgnoreCase(mergeRequest.state());
     }
 
 }

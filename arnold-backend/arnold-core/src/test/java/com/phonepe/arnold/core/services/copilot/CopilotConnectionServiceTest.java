@@ -96,6 +96,25 @@ class CopilotConnectionServiceTest {
     }
 
     @Test
+    void modelsRejectCredentialsEncryptedWithAnotherKeyWithoutRewritingThem() {
+        final var attempt = service.initiate("alice");
+        now.addAndGet(5000);
+        service.poll("alice", attempt.attemptId());
+        final var stored = records.get("alice");
+        final var config = new CopilotConfiguration();
+        config.setEnabled(true);
+        config.setClientId("test-client-id");
+        final var wrongKey = new byte[32];
+        wrongKey[0] = 1;
+        config.setEncryptionKey(Base64.getEncoder().encodeToString(wrongKey));
+        final var otherInstance = new CopilotConnectionService(config, store, github, clock);
+
+        assertThrows(ArnoldError.class, () -> otherInstance.models("alice"));
+        assertEquals(stored, records.get("alice"));
+        verify(github, never()).models(anyString());
+    }
+
+    @Test
     void testConnect_shouldEncryptSecretsAndVerifyCopilot_whenApproved() throws Exception {
         final var attempt = service.initiate("alice");
         assertFalse(mapper.writeValueAsString(attempt).contains("device-secret"));

@@ -21,14 +21,17 @@ import com.livetheoogway.crudstore.core.ConcurrentUpdateException;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.review.ReviewProgress;
+import com.phonepe.arnold.core.model.review.CommentAssessmentRecord;
 import com.phonepe.arnold.core.model.review.SmartDiffRecord;
 import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
 import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
 import com.phonepe.arnold.core.provider.VersionControlProvider;
 import com.phonepe.arnold.core.provider.VersionControlProviders;
+import com.phonepe.arnold.core.services.AnalysisExecutionService.PreparedSelection;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeChangeRequestStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeReviewProgressStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeSmartDiffStore;
+import com.phonepe.arnold.models.analysis.ExecutionOptions;
 import com.phonepe.arnold.models.mergerequest.MergeRequestResponse;
 import com.phonepe.arnold.models.mergerequest.MergeRequestReviewResponse;
 import com.phonepe.arnold.models.mergerequest.ReviewerStatusResponse;
@@ -41,6 +44,7 @@ import com.phonepe.arnold.models.mergerequest.SmartDiffStep;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
@@ -56,12 +60,14 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 class ChangeRequestServiceImplTest {
@@ -79,9 +85,11 @@ class ChangeRequestServiceImplTest {
     }
     private final com.phonepe.arnold.core.services.AnalysisExecutionService executions
             = mock(com.phonepe.arnold.core.services.AnalysisExecutionService.class);
+    private final com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore assessmentStore
+            = mock(com.phonepe.arnold.core.storage.aerospike.AerospikeCommentAssessmentStore.class);
     private final ChangeRequestServiceImpl service = new ChangeRequestServiceImpl(changeRequestStore, providers,
             reviewProgressStore, smartDiffStore, pipelines, signals, executions,
-            mock(ProjectionQueue.class));
+            mock(ProjectionQueue.class), assessmentStore);
 
     @Test
     void testSynchronize_shouldPreserveReviewerProgress_whenRestSnapshotOmitsStates() throws Exception {
@@ -267,14 +275,18 @@ class ChangeRequestServiceImplTest {
         @Test
         void testRequestSmartDiff_shouldCreateQueuedRecord_whenRecordIsMissing() {
             when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.empty());
+            final var selection = new ExecutionOptions("opencode", "openai/approved");
+            final var prepared = mock(PreparedSelection.class);
+            when(executions.prepareSelection("user-1", selection)).thenReturn(prepared);
 
             final var result = service.requestSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L,
-                    SmartDiffRequest.builder().headSha(headSha).build(), "user-1");
+                    SmartDiffRequest.builder().headSha(headSha).execution(selection).build(), "user-1");
 
             assertEquals("queued", result.status());
+            verify(executions).prepareSelection("user-1", selection);
             verify(smartDiffStore).create(argThat(record -> id.equals(record.id()) && record.updatedAt() > 0));
             verify(pipelines).submit(argThat(vars -> "user-1".equals(vars.get("ARNOLD_COPILOT_OWNER"))
-                    && headSha.equals(vars.get("EXPECTED_HEAD_SHA")) && "smart_diff".equals(vars.get("WORKFLOW"))));
+                    && headSha.equals(vars.get("EXPECTED_HEAD_SHA")) && "smart_diff".equals(vars.get("WORKFLOW"))), same(prepared));
         }
 
         @Test
@@ -306,7 +318,7 @@ class ChangeRequestServiceImplTest {
                     SmartDiffRequest.builder().headSha(headSha).build(), "user-1"));
 
             assertEquals(ArnoldErrorCode.CONFLICT_ERROR, error.getErrorCode());
-            verifyNoInteractions(smartDiffStore);
+            verifyNoInteractions(smartDiffStore, executions, pipelines);
         }
 
         @Test
@@ -346,7 +358,7 @@ class ChangeRequestServiceImplTest {
         }
 
         @Test
-        void testRequestSmartDiff_shouldReturnStoredRecord_whenRequestIsAlreadyCompleted() {
+        void testRequestSmartDiff_shouldReuseCompletedRecordWithoutModelSelection() {
             final var completed = new SmartDiffRecord(id, headSha, executionId, "completed",
                     "Review the API first.", groups(), 1234L, null, "completed", 2, "user-1", null);
             when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.of(Versioned.of(completed, 2L)));
@@ -357,11 +369,40 @@ class ChangeRequestServiceImplTest {
             assertEquals("completed", result.status());
             assertEquals(groups(), result.groups());
             assertEquals("completed", result.commentAssessmentStatus());
+            verifyNoInteractions(executions, pipelines);
+        }
+
+        @Test
+        void testRequestSmartDiff_shouldRejectNewGenerationWithoutModelSelection() {
+            when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.empty());
+            when(executions.prepareSelection("user-1", null))
+                    .thenThrow(ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build());
+
+            assertEquals(ArnoldErrorCode.WRONG_INPUT_ERROR, assertThrows(ArnoldError.class, () -> service.requestSmartDiff(
+                    VersionControlProviderType.GITLAB, 10L, 12L, SmartDiffRequest.builder().headSha(headSha).build(), "user-1")).getErrorCode());
+            verify(smartDiffStore, never()).create(any());
+            verifyNoInteractions(pipelines);
+        }
+
+        @Test
+        void testRequestSmartDiff_shouldReusePreparedSelectionAfterCreateRace() {
+            final var selection = new ExecutionOptions("opencode", "openai/approved");
+            final var prepared = mock(PreparedSelection.class);
+            when(executions.prepareSelection("user-1", selection)).thenReturn(prepared);
+            when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.empty());
+            doThrow(new ConcurrentUpdateException("create raced")).doNothing().when(smartDiffStore).create(any());
+
+            final var result = service.requestSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L,
+                    SmartDiffRequest.builder().headSha(headSha).execution(selection).build(), "user-1");
+
+            assertEquals("queued", result.status());
+            verify(executions).prepareSelection("user-1", selection);
+            verify(pipelines).submit(any(), same(prepared));
         }
 
         @Test
         void testRequestSmartDiff_shouldReplaceCompletedExecution_whenRegenerationIsRequested() {
-            final var completed = record("completed", groups(), null);
+            final var completed = record("completed", groups(), null).withAssessmentKeys(Map.of(77L, "accepted:77"));
             when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.of(Versioned.of(completed, 2L)));
             final var replacement = new AtomicReference<SmartDiffRecord>();
             doAnswer(invocation -> { replacement.set(invocation.getArgument(0)); return null; })
@@ -372,6 +413,7 @@ class ChangeRequestServiceImplTest {
 
             assertEquals("queued", result.status());
             assertNotEquals(executionId, replacement.get().executionId());
+            assertEquals(completed.assessmentKeys(), replacement.get().assessmentKeys());
             verify(pipelines).submit(argThat(vars -> replacement.get().executionId().equals(vars.get("EXECUTION_ID"))));
         }
 
@@ -385,7 +427,7 @@ class ChangeRequestServiceImplTest {
                     SmartDiffRequest.builder().headSha(headSha).regenerate(true).build(), "user-1");
 
             assertEquals("running", result.status());
-            verifyNoInteractions(pipelines);
+            verifyNoInteractions(executions, pipelines);
         }
 
         @Test
@@ -523,6 +565,110 @@ class ChangeRequestServiceImplTest {
             assertEquals(1, reported.size());
             assertEquals("smart_diff:" + executionId, reported.get(0).job().id());
             assertEquals(usage, reported.get(0).job().usage());
+        }
+
+        @Test
+        void testUpdateSmartDiff_shouldStoreCommentAssessments_whenAssessmentCompleted() {
+            when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.of(Versioned.of(
+                    record("queued", List.of(), null), 4L)));
+            final var request = assessedRequest();
+
+            final var result = service.updateSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L, request);
+
+            assertEquals("completed", result.commentAssessmentStatus());
+            final var stored = ArgumentCaptor.forClass(CommentAssessmentRecord.class);
+            verify(assessmentStore).create(stored.capture());
+            assertNotEquals(CommentAssessmentRecord.key(10L, 12L, 77L), stored.getValue().id());
+            assertEquals(headSha, stored.getValue().assessedSha());
+            verify(smartDiffStore).checkAndUpdate(argThat(diff ->
+                    stored.getValue().id().equals(diff.assessmentKeys().get(77L))), eq(4L));
+        }
+
+        @Test
+        void testUpdateSmartDiff_shouldStoreAssessmentsOnce_whenAerospikeGenerationChanges() {
+            final var queued = record("queued", List.of(), null);
+            when(smartDiffStore.getWithVersion(id))
+                    .thenReturn(Optional.of(Versioned.of(queued, 6L)), Optional.of(Versioned.of(queued, 7L)));
+            doThrow(new ConcurrentUpdateException("race")).doNothing()
+                    .when(smartDiffStore).checkAndUpdate(any(SmartDiffRecord.class), any());
+
+            final var result = service.updateSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L, assessedRequest());
+
+            assertEquals("completed", result.commentAssessmentStatus());
+            verify(assessmentStore, times(1)).create(any());
+        }
+
+        @Test
+        void testUpdateSmartDiff_shouldKeepPreviousVerdicts_whenSecondAssessmentWriteFails() {
+            final var previous = Map.of(77L, "accepted:77");
+            when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.of(Versioned.of(
+                    record("queued", List.of(), null).withAssessmentKeys(previous), 4L)));
+            org.mockito.Mockito.doNothing().doThrow(new RuntimeException("down")).when(assessmentStore).create(any());
+
+            final var result = service.updateSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L, assessedRequest(77L, 78L));
+
+            assertEquals("completed", result.status());
+            assertEquals("failed", result.commentAssessmentStatus());
+            assertEquals(0, result.assessedCommentCount());
+            verify(smartDiffStore).checkAndUpdate(argThat(diff -> previous.equals(diff.assessmentKeys())), eq(4L));
+        }
+
+        @Test
+        void testUpdateSmartDiff_shouldNotPublishAssessments_whenWalkthroughFailed() {
+            final var previous = Map.of(77L, "accepted:77");
+            when(smartDiffStore.getWithVersion(id)).thenReturn(Optional.of(Versioned.of(
+                    record("queued", List.of(), null).withAssessmentKeys(previous), 4L)));
+            final var request = SmartDiffResultRequest.builder().executionId(executionId).headSha(headSha)
+                    .status("failed").errorMessage("no walkthrough").groups(List.of())
+                    .commentAssessmentStatus("completed").assessedCommentCount(1)
+                    .commentAssessments(assessedRequest().getCommentAssessments()).build();
+
+            final var result = service.updateSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L, request);
+
+            verifyNoInteractions(assessmentStore);
+            verify(smartDiffStore).checkAndUpdate(argThat(diff -> previous.equals(diff.assessmentKeys())), eq(4L));
+            assertEquals("failed", result.commentAssessmentStatus());
+            assertEquals(0, result.assessedCommentCount());
+        }
+
+        @Test
+        void testUpdateSmartDiff_shouldIsolateLosingPayload_whenCompetingCompletionWinsCAS() {
+            final var winner = new AtomicReference<SmartDiffRecord>();
+            when(smartDiffStore.getWithVersion(id)).thenAnswer(call -> Optional.of(winner.get() == null
+                    ? Versioned.of(record("queued", List.of(), null), 4L) : Versioned.of(winner.get(), 5L)));
+            final var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+            doAnswer(call -> {
+                if (first.getAndSet(false)) {
+                    service.updateSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L, assessedRequest());
+                    throw new ConcurrentUpdateException("other callback won");
+                }
+                winner.set(call.getArgument(0));
+                return null;
+            }).when(smartDiffStore).checkAndUpdate(any(SmartDiffRecord.class), eq(4L));
+
+            service.updateSmartDiff(VersionControlProviderType.GITLAB, 10L, 12L, assessedRequest());
+
+            final var staged = ArgumentCaptor.forClass(CommentAssessmentRecord.class);
+            verify(assessmentStore, times(2)).create(staged.capture());
+            final var loserKey = staged.getAllValues().get(0).id();
+            final var winnerKey = staged.getAllValues().get(1).id();
+            assertNotEquals(loserKey, winnerKey);
+            assertEquals(Map.of(77L, winnerKey), winner.get().assessmentKeys());
+        }
+
+        private SmartDiffResultRequest assessedRequest() {
+            return assessedRequest(77L);
+        }
+
+        private SmartDiffResultRequest assessedRequest(final Long... noteIds) {
+            final var assessments = java.util.Arrays.stream(noteIds)
+                    .map(note -> com.phonepe.arnold.models.mergerequest.SmartDiffCommentAssessment.builder()
+                    .noteId(note).discussionId("d-1")
+                    .status(com.phonepe.arnold.models.request.AcceptanceStatus.APPLIED).score(0.9)
+                    .reasoning("Fixed").hasSuggestion(false).build()).toList();
+            return SmartDiffResultRequest.builder().executionId(executionId).headSha(headSha).status("completed")
+                    .summary("Review the API first.").groups(groups()).commentAssessmentStatus("completed")
+                    .assessedCommentCount(assessments.size()).commentAssessments(assessments).build();
         }
 
         @Test

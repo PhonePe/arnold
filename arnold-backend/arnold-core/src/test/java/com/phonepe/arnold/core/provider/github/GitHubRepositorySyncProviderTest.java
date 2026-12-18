@@ -93,7 +93,7 @@ class GitHubRepositorySyncProviderTest {
         config.setAppId(99);
         config.setPrivateKey(privateKey());
         final var client = new GitHubClient(config, new ObjectMapper(), new OkHttpClient(), Clock.systemUTC());
-        final var integration = new GitHubIntegration(config, client, new ObjectMapper(), null, null, null, null);
+        final var integration = new GitHubIntegration(config, client, new ObjectMapper(), null, null, null, null, null);
         changeRequests = mock(ChangeRequestService.class);
         sync = mock(VersionControlSyncService.class);
         userMergeRequests = mock(UserMergeRequestService.class);
@@ -141,7 +141,7 @@ class GitHubRepositorySyncProviderTest {
         assertEquals("opened", captor.getAllValues().get(0).changeRequest().state());
         assertEquals(ChangeRequestSync.Action.UPSERT, captor.getAllValues().get(0).action());
         verify(userMergeRequests, times(2)).upsert(eq("carol-arnold"), any(ChangeRequestRecord.class),
-                eq(Set.of(MergeRequestRole.REVIEWER)), anyLong());
+                eq(Set.of(MergeRequestRole.REVIEWER)), anyLong(), eq(false));
         server.verify(0, getRequestedFor(urlEqualTo("/repos/acme/old/pulls?state=open&per_page=100")));
     }
 
@@ -187,7 +187,7 @@ class GitHubRepositorySyncProviderTest {
         config.setClientSecret("secret");
         config.setCallbackUrl("https://arnold.example.com/cb");
         final var integration = new GitHubIntegration(config, mock(GitHubClient.class), new ObjectMapper(), null,
-                null, null, null);
+                null, null, null, null);
         assertFalse(new GitHubRepositorySyncProvider(integration, null, RepositorySyncConfiguration.defaults()).available());
     }
 

@@ -25,12 +25,14 @@ import com.phonepe.arnold.models.analysis.TokenUsage;
 import com.phonepe.arnold.models.mergerequest.SmartDiffGroup;
 
 import java.util.List;
+import java.util.Map;
+import lombok.With;
 
 public record SmartDiffRecord(String id, String headSha, String executionId, String status, String summary,
                               List<SmartDiffGroup> groups, long updatedAt, String errorMessage,
                               String commentAssessmentStatus, int assessedCommentCount, String requestedBy,
                               ExecutionOptions execution, long requestedAt, TokenUsage usage,
-                              Long pipelineId)
+                              Long pipelineId, @With Map<Long, String> assessmentKeys)
         implements Id {
     private static final String NOT_REQUESTED = "not_requested";
 
@@ -49,7 +51,8 @@ public record SmartDiffRecord(String id, String headSha, String executionId, Str
                            @JsonProperty("execution") final ExecutionOptions execution,
                            @JsonProperty("requestedAt") final long requestedAt,
                            @JsonProperty("usage") final TokenUsage usage,
-                           @JsonProperty("pipelineId") final Long pipelineId) {
+                           @JsonProperty("pipelineId") final Long pipelineId,
+                           @JsonProperty("assessmentKeys") final Map<Long, String> assessmentKeys) {
         this.id = id;
         this.headSha = headSha;
         this.executionId = executionId;
@@ -65,6 +68,16 @@ public record SmartDiffRecord(String id, String headSha, String executionId, Str
         this.requestedAt = requestedAt;
         this.usage = usage;
         this.pipelineId = pipelineId;
+        this.assessmentKeys = assessmentKeys == null ? Map.of() : Map.copyOf(assessmentKeys);
+    }
+
+    public SmartDiffRecord(final String id, final String headSha, final String executionId, final String status,
+                           final String summary, final List<SmartDiffGroup> groups, final long updatedAt,
+                           final String errorMessage, final String commentAssessmentStatus,
+                           final int assessedCommentCount, final String requestedBy, final ExecutionOptions execution,
+                           final long requestedAt, final TokenUsage usage, final Long pipelineId) {
+        this(id, headSha, executionId, status, summary, groups, updatedAt, errorMessage, commentAssessmentStatus,
+                assessedCommentCount, requestedBy, execution, requestedAt, usage, pipelineId, Map.of());
     }
 
     public SmartDiffRecord(final String id, final String headSha, final String executionId, final String status,
@@ -107,7 +120,8 @@ public record SmartDiffRecord(String id, String headSha, String executionId, Str
 
     public SmartDiffRecord withPipelineId(final Long value) {
         return new SmartDiffRecord(id, headSha, executionId, status, summary, groups, updatedAt, errorMessage,
-                commentAssessmentStatus, assessedCommentCount, requestedBy, execution, requestedAt, usage, value);
+                commentAssessmentStatus, assessedCommentCount, requestedBy, execution, requestedAt, usage, value,
+                assessmentKeys);
     }
 
     public static String key(final VersionControlProviderType provider, final long projectId, final long iid,

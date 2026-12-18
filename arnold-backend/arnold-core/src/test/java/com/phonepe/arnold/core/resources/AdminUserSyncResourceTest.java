@@ -16,7 +16,9 @@
 
 package com.phonepe.arnold.core.resources;
 
+import com.phonepe.arnold.core.exception.AppExceptionMapper;
 import com.phonepe.arnold.core.services.UserSyncControlService;
+import com.phonepe.arnold.core.services.AnalysisExecutionService;
 import com.phonepe.arnold.core.services.DashboardService;
 import com.phonepe.arnold.core.model.sync.UserSyncControlState;
 import com.phonepe.arnold.core.model.sync.UserSyncMode;
@@ -25,6 +27,7 @@ import io.dropwizard.auth.AuthValueFactoryProvider;
 import io.dropwizard.testing.junit5.DropwizardExtensionsSupport;
 import io.dropwizard.testing.junit5.ResourceExtension;
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import javax.annotation.Priority;
@@ -34,6 +37,8 @@ import javax.ws.rs.container.ContainerRequestContext;
 import javax.ws.rs.container.ContainerRequestFilter;
 import javax.ws.rs.core.SecurityContext;
 import java.security.Principal;
+import java.util.List;
+import com.phonepe.arnold.models.admin.ExecutionModelPolicy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
@@ -41,14 +46,42 @@ import static org.mockito.Mockito.*;
 @ExtendWith(DropwizardExtensionsSupport.class)
 class AdminUserSyncResourceTest {
     private static final UserSyncControlService SERVICE = mock(UserSyncControlService.class);
+    private static final AnalysisExecutionService EXECUTIONS = mock(AnalysisExecutionService.class);
     private static final ArnoldPrincipal USER = user();
     private static final ResourceExtension RESOURCES = ResourceExtension.builder()
             .addResource(new AdminUserSyncResource(SERVICE))
+            .addResource(new AdminExecutionModelsResource(EXECUTIONS))
             .addResource(new DashboardResource(mock(DashboardService.class), mock(com.phonepe.arnold.core.services.SetupService.class)))
             .addProvider(new TestSecurityContextFilter())
             .addProvider(new AuthValueFactoryProvider.Binder<>(ArnoldPrincipal.class))
             .addProvider(RolesAllowedDynamicFeature.class)
+            .addProvider(AppExceptionMapper.class)
             .build();
+
+    @BeforeEach
+    void resetExecutionPolicyFixtures() {
+        reset(EXECUTIONS);
+    }
+
+    @Test
+    void testExecutionModelPolicy_shouldRequireSuperadmin_whenAuthenticated() {
+        final var policy = new ExecutionModelPolicy(null, null);
+        when(EXECUTIONS.settings("user-1")).thenReturn(new ExecutionModelPolicy.Settings(policy, List.of(), "revision"));
+        when(EXECUTIONS.updatePolicy(any())).thenReturn(new ExecutionModelPolicy.SavedPolicy(policy, "next"));
+        for (final var role : List.of("user", "admin", "superadmin")) {
+            final var expected = role.equals("superadmin") ? 200 : 403;
+            final var target = RESOURCES.target("/admin/v1/execution-models");
+            try (final var response = target.request().header("X-Test-Role", role).get()) {
+                assertEquals(expected, response.getStatus());
+            }
+            try (final var response = target.request().header("X-Test-Role", role)
+                    .put(Entity.json("{\"revision\":\"revision\"}"))) {
+                assertEquals(expected, response.getStatus());
+            }
+        }
+        verify(EXECUTIONS).settings("user-1");
+        verify(EXECUTIONS).updatePolicy(any());
+    }
 
     @Test
     void testAdminEndpoints_shouldRequireSuperadmin_whenAuthenticated() {

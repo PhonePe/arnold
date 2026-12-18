@@ -116,7 +116,11 @@ public class GitHubWebhookService {
             return new CallbackResponse(deliveryId, "duplicate");
         }
         try {
-            synchronize(parse(body).path("pull_request"));
+            final var payload = parse(body);
+            final var reviewer = payload.path("review").path("user").path("id");
+            synchronize(payload.path("pull_request"), "pull_request_review".equals(event)
+                    && "submitted".equals(payload.path("action").asText()) && reviewer.isIntegralNumber()
+                    ? reviewer.longValue() : null);
             finish(id, event, receivedAt, "processed");
             return new CallbackResponse(deliveryId, "processed");
         } catch (RuntimeException failure) {
@@ -129,7 +133,7 @@ public class GitHubWebhookService {
         }
     }
 
-    private void synchronize(final JsonNode pull) {
+    private void synchronize(final JsonNode pull, final Long submittedReviewerId) {
         if (!pull.isObject() || !pull.path("base").path("repo").path("id").isNumber()) {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
         }
@@ -138,7 +142,7 @@ public class GitHubWebhookService {
         final boolean persisted;
         if (importer != null) {
             final var affectedUsers = new java.util.HashSet<String>();
-            persisted = importer.upsert(current, affectedUsers);
+            persisted = importer.upsert(current, affectedUsers, submittedReviewerId);
             importer.reconcileQueues(affectedUsers);
         } else {
             persisted = syncService.synchronize(new ChangeRequestSync(current,

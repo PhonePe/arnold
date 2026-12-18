@@ -126,7 +126,7 @@ class GitLabRepositorySyncProviderTest {
         verify(sync, times(2)).synchronize(captor.capture());
         assertEquals("gitlab:10:1", captor.getAllValues().get(0).changeRequest().id());
         verify(userMergeRequests, times(2)).upsert(eq("alice-arnold"), any(ChangeRequestRecord.class),
-                eq(Set.of(MergeRequestRole.AUTHOR)), anyLong());
+                eq(Set.of(MergeRequestRole.AUTHOR)), anyLong(), eq(false));
         gitLab.verify(getRequestedFor(urlPathEqualTo("/api/v4/groups/acme%2Fplatform/projects"))
                 .withHeader("Authorization", equalTo("Bearer service-token")));
         gitLab.verify(0, getRequestedFor(urlPathEqualTo("/api/v4/projects/11/merge_requests")));

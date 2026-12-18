@@ -78,6 +78,11 @@ export function priorityMembers(items, priorityOrder = []) {
     - (ranks.get(b.mergeRequest.id) ?? Infinity));
 }
 
+export function latestUpdatedItems(items) {
+  const updatedAt = (item) => Math.max(0, ...queueMembers(item).map(({ mergeRequest }) => mergeRequest.providerUpdatedAt || 0));
+  return [...items].sort((a, b) => updatedAt(b) - updatedAt(a));
+}
+
 export function priorityMatches(member, tile) {
   return member.roles.includes(tile) || (tile === 'watcher' && member.roles.includes('assignee'));
 }

@@ -22,4 +22,19 @@ public class CopilotTokenCipher extends TokenCipher {
     public CopilotTokenCipher(final String encodedKey) {
         super("Copilot", encodedKey);
     }
+
+    @Override
+    public String decrypt(final String owner, final String value) {
+        try {
+            return super.decrypt(owner, value);
+        } catch (IllegalStateException failure) {
+            throw new UnreadableCredentialException(failure);
+        }
+    }
+
+    static final class UnreadableCredentialException extends IllegalStateException {
+        private UnreadableCredentialException(final Throwable cause) {
+            super(cause);
+        }
+    }
 }

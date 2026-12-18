@@ -31,8 +31,14 @@ public record UserChangeRequest(
         boolean open,
         long firstSeenAt,
         long lastSeenAt,
-        long providerUpdatedAt
+        long providerUpdatedAt,
+        boolean submittedReview
 ) implements Id {
+    public UserChangeRequest(String id, String userId, String mergeRequestId, Set<MergeRequestRole> roles,
+                             boolean active, boolean open, long firstSeenAt, long lastSeenAt, long providerUpdatedAt) {
+        this(id, userId, mergeRequestId, roles, active, open, firstSeenAt, lastSeenAt, providerUpdatedAt, false);
+    }
+
     @JsonCreator
     public UserChangeRequest(@JsonProperty("id") final String id,
                              @JsonProperty("userId") final String userId,
@@ -42,7 +48,8 @@ public record UserChangeRequest(
                              @JsonProperty("open") final boolean open,
                              @JsonProperty("firstSeenAt") final long firstSeenAt,
                              @JsonProperty("lastSeenAt") final long lastSeenAt,
-                             @JsonProperty("providerUpdatedAt") final long providerUpdatedAt) {
+                             @JsonProperty("providerUpdatedAt") final long providerUpdatedAt,
+                             @JsonProperty("submittedReview") final boolean submittedReview) {
         this.id = id;
         this.userId = userId;
         this.mergeRequestId = mergeRequestId;
@@ -52,6 +59,7 @@ public record UserChangeRequest(
         this.firstSeenAt = firstSeenAt;
         this.lastSeenAt = lastSeenAt;
         this.providerUpdatedAt = providerUpdatedAt;
+        this.submittedReview = submittedReview;
     }
 
     public static String key(final String userId, final String mergeRequestId) {

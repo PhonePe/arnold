@@ -48,8 +48,9 @@ public class GroupAnalysisResource {
     @GET
     @Path("/{runId}")
     @PermitAll
-    public ArnoldResponse<GroupAnalysisResponse> get(@PathParam("runId") final String runId) {
-        return ArnoldResponse.ok(service.get(runId));
+    public ArnoldResponse<GroupAnalysisResponse> get(@PathParam("runId") final String runId,
+                                                     @QueryParam("verifyRevisions") @DefaultValue("true") final boolean verifyRevisions) {
+        return ArnoldResponse.ok(service.get(runId, verifyRevisions));
     }
 
     @POST

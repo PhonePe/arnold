@@ -167,6 +167,9 @@ serviceCoreConfiguration:
     intervalSeconds: ${ARNOLD_REPOSITORY_SYNC_INTERVAL_SECONDS:-300}
     gitlabGroups: "${ARNOLD_GITLAB_SYNC_GROUPS:-}"
 
+  # Enable only after every replica observes projects during live change-request sync.
+  forgeCatalogBackfillEnabled: ${ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED:-false}
+
   gitlabSyncConfiguration:
     webhookSecret: ${GITLAB_WEBHOOK_SECRET:-local-webhook-secret}
     historyWindowMs: 7776000000

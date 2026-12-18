@@ -72,7 +72,7 @@ public class GroupAnalysisService {
                 final var run = existing.get();
                 require(run.context().equals(request) && run.reviewPersonas().equals(selected)
                         && sameRevisions(run.result().members(), members), ArnoldErrorCode.CONFLICT_ERROR);
-                return run.result().withReviewPersonas(analysisPersonas(run.reviewPersonas()));
+                return run.result().withReviewPersonas(analysisPersonas(run.reviewPersonas())).withInvokedBy(run.invokedBy());
             }
             final var now = System.currentTimeMillis();
             final var id = UUID.randomUUID().toString();
@@ -98,8 +98,13 @@ public class GroupAnalysisService {
     }
 
     public GroupAnalysisResponse get(final String runId) {
+        return get(runId, true);
+    }
+
+    public GroupAnalysisResponse get(final String runId, final boolean verifyRevisions) {
         final var run = run(runId);
         final var result = view(run);
+        if (!verifyRevisions) return result;
         try {
             return result.withStale(result.stale() || isStale(run, true));
         } catch (RuntimeException unavailable) {
@@ -231,7 +236,7 @@ public class GroupAnalysisService {
                     "EXECUTION_ID", run.result().executionId()));
             final var updated = mutate(run.id(), current -> current.result().executionId().equals(run.result().executionId())
                     ? current.withResult(current.result().withPipelineId(pipelineId)) : current);
-            return updated.result().withPipelineUrl(pipelines.jobUrl(pipelineId));
+            return updated.result().withPipelineUrl(pipelines.jobUrl(pipelineId)).withInvokedBy(updated.invokedBy());
         } catch (RuntimeException error) {
             mutate(run.id(), current -> current.result().executionId().equals(run.result().executionId())
                     && QUEUED.equals(current.result().runStatus())

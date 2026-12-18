@@ -32,7 +32,8 @@ import com.phonepe.arnold.core.services.UserMergeRequestService;
 import com.phonepe.arnold.core.services.VersionControlSyncService;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeWebhookDeliveryStore;
 import com.phonepe.arnold.core.sync.RepositoryChangeRequestImporter;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 
 import javax.crypto.Mac;
@@ -53,17 +54,19 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class GitHubWebhookImportTest {
-    private static final byte[] OPENED = """
-            {"action":"opened","pull_request":{"id":556,"number":8,"title":"New","state":"open",
+    private static final String PAYLOAD = """
+            {"action":"%s","review":{"user":{"id":2}},"pull_request":{"id":556,"number":8,"title":"New","state":"open",
              "merged_at":null,"html_url":"https://github.com/acme/api/pull/8",
              "created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z",
              "user":{"id":1,"login":"alice"},"assignees":[{"id":2,"login":"bob"}],
              "requested_reviewers":[{"id":3,"login":"carol"}],"labels":[],
              "head":{"ref":"feature","sha":"head"},"base":{"ref":"main","sha":"base",
-             "repo":{"id":42,"full_name":"acme/api"}}}}""".getBytes(StandardCharsets.UTF_8);
+             "repo":{"id":42,"full_name":"acme/api"}}}}""";
 
-    @Test
-    void createsUnknownPullRequestAndLinksArnoldUsers() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"pull_request,opened,false", "pull_request_review,submitted,true"})
+    void createsUnknownPullRequestAndLinksArnoldUsers(String event, String action, boolean submitted) throws Exception {
+        final var body = PAYLOAD.formatted(action).getBytes(StandardCharsets.UTF_8);
         final var config = new GitHubConfiguration();
         config.setWebhookSecret("webhook-secret");
         final var deliveries = mock(AerospikeWebhookDeliveryStore.class);
@@ -74,11 +77,12 @@ class GitHubWebhookImportTest {
         final var mergeQueue = mock(MergeQueueService.class);
         final var fanout = mock(GitLabWebhookFanoutService.class);
         when(deliveries.getWithVersion("github:d9")).thenReturn(Optional.empty(),
-                Optional.of(Versioned.of(new WebhookDelivery("github:d9", "pull_request", "processing", 1, 0), 1L)));
+                Optional.of(Versioned.of(new WebhookDelivery("github:d9", event, "processing", 1, 0), 1L)));
         when(changeRequests.record(anyString())).thenReturn(Optional.empty());
         when(sync.synchronize(any(ChangeRequestSync.class))).thenReturn(true);
         when(identities.findUserId(any(), anyString())).thenReturn(Optional.empty());
         when(identities.findUserId(VersionControlProviderType.GITHUB, "1")).thenReturn(Optional.of("alice-arnold"));
+        when(identities.findUserId(VersionControlProviderType.GITHUB, "2")).thenReturn(Optional.of("bob-arnold"));
         when(identities.findUserId(VersionControlProviderType.GITHUB, "3")).thenReturn(Optional.of("carol-arnold"));
         final List<UserChangeRequest> carolAssociations = List.of();
         when(userMergeRequests.associationsForUser("carol-arnold")).thenReturn(carolAssociations);
@@ -87,16 +91,19 @@ class GitHubWebhookImportTest {
         final var service = new GitHubWebhookService(config, new GitHubClient(config, new ObjectMapper()),
                 new ObjectMapper(), deliveries, changeRequests, sync, fanout, importer);
 
-        assertEquals("processed", service.process(sign(OPENED), "d9", "pull_request", OPENED).status());
+        assertEquals("processed", service.process(sign(body), "d9", event, body).status());
 
         final var captor = ArgumentCaptor.forClass(ChangeRequestSync.class);
         verify(sync).synchronize(captor.capture());
         assertEquals("github:42:8", captor.getValue().changeRequest().id());
         assertEquals(ChangeRequestSync.Action.UPSERT, captor.getValue().action());
         verify(userMergeRequests).upsert(eq("alice-arnold"), any(ChangeRequestRecord.class),
-                eq(Set.of(MergeRequestRole.AUTHOR)), anyLong());
+                eq(Set.of(MergeRequestRole.AUTHOR)), anyLong(), eq(false));
         verify(userMergeRequests).upsert(eq("carol-arnold"), any(ChangeRequestRecord.class),
-                eq(Set.of(MergeRequestRole.REVIEWER)), anyLong());
+                eq(Set.of(MergeRequestRole.REVIEWER)), anyLong(), eq(false));
+        verify(userMergeRequests).upsert(eq("bob-arnold"), any(ChangeRequestRecord.class),
+                eq(submitted ? Set.of(MergeRequestRole.ASSIGNEE, MergeRequestRole.REVIEWER)
+                        : Set.of(MergeRequestRole.ASSIGNEE)), anyLong(), eq(submitted));
         verify(mergeQueue).reconcile("carol-arnold", carolAssociations);
         verify(fanout).synchronize(eq(null), any(ChangeRequestRecord.class));
     }

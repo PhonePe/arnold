@@ -160,6 +160,15 @@ public class GitHubClient {
     public OAuthToken installationToken(final long installationId, final List<String> repositories,
                                         final GitHubAppAuth app) {
         final var body = repositories == null || repositories.isEmpty() ? Map.of() : Map.of("repositories", repositories);
+        return mintToken(installationId, body, app);
+    }
+
+    public OAuthToken repositoryInstallationToken(final long installationId, final long repositoryId,
+                                                 final GitHubAppAuth app) {
+        return mintToken(installationId, Map.of("repository_ids", List.of(repositoryId)), app);
+    }
+
+    private OAuthToken mintToken(final long installationId, final Map<?, ?> body, final GitHubAppAuth app) {
         final var json = send("POST", "/app/installations/" + installationId + "/access_tokens", app.jwt(), body);
         return new OAuthToken(json.path("token").asText(), null,
                 Instant.parse(json.path("expires_at").asText()).toEpochMilli(), null);
@@ -188,6 +197,13 @@ public class GitHubClient {
     }
 
     // ---------------------------------------------------------------- Pull requests
+
+    List<String> searchUserPullRequests(final String qualifier, final String state, final String token) {
+        final var query = URLEncoder.encode("is:pr " + qualifier + ":@me " + state, StandardCharsets.UTF_8);
+        return paginate("/search/issues?q=" + query + "&sort=updated&order=desc&per_page=50", token,
+                page -> page.path("items"), 2).stream()
+                .map(item -> item.path("html_url").asText()).filter(url -> pullUrl.matcher(url).matches()).toList();
+    }
 
     public List<MergeRequestResponse> openPullRequests(final String fullName, final String token) {
         return paginate("/repos/" + encodePath(fullName) + "/pulls?state=open&per_page=100", token, page -> page)
@@ -649,9 +665,14 @@ public class GitHubClient {
      */
     private List<JsonNode> paginate(final String path, final String token,
                                     final java.util.function.UnaryOperator<JsonNode> items) {
+        return paginate(path, token, items, MAX_PAGES);
+    }
+
+    private List<JsonNode> paginate(final String path, final String token,
+                                    final java.util.function.UnaryOperator<JsonNode> items, final int maxPages) {
         final var results = new java.util.ArrayList<JsonNode>();
         var url = apiUrl + path;
-        for (var page = 0; url != null && page < MAX_PAGES; page++) {
+        for (var page = 0; url != null && page < maxPages; page++) {
             try (var response = execute(base(new Request.Builder().url(url), token).get().build())) {
                 final var body = response.body() == null ? "" : response.body().string();
                 (body.isBlank() ? mapper.createArrayNode() : items.apply(mapper.readTree(body)))
@@ -731,8 +752,9 @@ public class GitHubClient {
             return;
         }
         final var code = response.code();
-        final var rateLimited = code == 429 || code == 403 && "0".equals(response.header("X-RateLimit-Remaining"));
         final var body = response.body() == null ? "" : response.body().string();
+        final var rateLimited = code == 429 || code == 403 && ("0".equals(response.header("X-RateLimit-Remaining"))
+                || response.header("Retry-After") != null || body.toLowerCase(Locale.ROOT).contains("secondary rate limit"));
         response.close();
         final var message = "GitHub request failed with HTTP " + code + (body.isBlank() ? "" : ": "
                 + body.substring(0, Math.min(body.length(), 500)));
@@ -755,5 +777,17 @@ public class GitHubClient {
             encoded.append(URLEncoder.encode(parts[i], StandardCharsets.UTF_8).replace("+", "%20"));
         }
         return encoded.toString();
+    }
+
+    public JsonNode catalogRepository(final long id, final String token) {
+        return get("/repositories/" + id, token);
+    }
+
+    public JsonNode repositoryTeams(final String fullName, final int page, final String token) {
+        return get("/repos/" + encodePath(fullName) + "/teams?per_page=100&page=" + page, token);
+    }
+
+    public JsonNode organizationTeam(final long orgId, final long teamId, final String token) {
+        return get("/organizations/" + orgId + "/team/" + teamId, token);
     }
 }

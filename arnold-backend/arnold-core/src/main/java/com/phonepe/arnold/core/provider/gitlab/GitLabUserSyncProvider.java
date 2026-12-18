@@ -110,7 +110,7 @@ public class GitLabUserSyncProvider implements UserSyncProvider {
                 .ifPresent(record -> previousRecords.put(id, record)));
         synchronizedItems.values().removeIf(item -> !versionControlSyncService.synchronize(
                 new ChangeRequestSync(item.changeRequest(), action(previousRecords.get(item.changeRequest().id()),
-                        item.changeRequest()), null)));
+                        item.changeRequest()), null, state.userId())));
 
         final var existingById = existing.stream().collect(Collectors.toMap(
                 UserChangeRequest::mergeRequestId, value -> value, (left, right) -> right));

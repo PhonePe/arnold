@@ -49,6 +49,7 @@ public class ArnoldCoreConfiguration {
     private AerospikeStorageConfiguration aerospikeStorageConfiguration;
     private UserSyncConfiguration userSyncConfiguration;
     private RepositorySyncConfiguration repositorySync = RepositorySyncConfiguration.defaults();
+    private boolean forgeCatalogBackfillEnabled;
     private GitLabSyncConfiguration gitlabSyncConfiguration;
     private GitLabConfiguration gitlabConfiguration;
     @Valid

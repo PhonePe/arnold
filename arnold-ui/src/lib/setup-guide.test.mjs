@@ -63,14 +63,15 @@ test('nothing configured shows an admin message without blocking', () => {
   assert.deepEqual(statusBarItems({ setup: setupWith([gitHub({ configured: false })]) }), []);
 });
 
-test('copilot is required only without another available harness', () => {
+test('enabled Copilot blocks onboarding until connected, even with another available harness', () => {
   const setup = setupWith([gitHub({ connected: true })], { enabled: true, connected: false });
   const required = computeSetupGuide({ setup, harnesses: [{ id: 'copilot', available: false }, { ...opencode, available: false, message: 'off' }] });
   assert.equal(step(required, 'copilot').required, true);
   assert.equal(step(required, 'engine'), undefined);
-  const optional = computeSetupGuide({ setup, harnesses: [{ id: 'copilot', available: false }, opencode] });
-  assert.equal(step(optional, 'copilot').required, false);
-  assert.equal(optional.blocking, false);
+  assert.equal(required.blocking, true);
+  assert.equal(computeSetupGuide({ setup, harnesses: [opencode] }).blocking, true);
+  const connected = setupWith(setup.forges, { enabled: true, connected: true });
+  assert.equal(computeSetupGuide({ setup: connected, harnesses: [opencode] }).blocking, false);
 });
 
 test('no available harness surfaces admin messages', () => {

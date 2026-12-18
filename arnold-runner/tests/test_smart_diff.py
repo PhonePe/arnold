@@ -21,7 +21,7 @@ from flows.code_reviews.smart_diff.flow import create_smart_diff_flow
 from flows.code_reviews.smart_diff.main import parser
 from flows.code_reviews.smart_diff.nodes import (
     GenerateSmartDiffArtifacts, OrganizeSmartDiff, Walkthrough, build_focus_group, enumerate_units, organize,
-    send_callback, send_comment_assessments,
+    send_callback, build_comment_assessments,
 )
 
 
@@ -232,7 +232,8 @@ def test_flow_connects_smart_diff_work_as_pocketflow_nodes():
     ]
 
 
-def test_generation_runs_story_and_assessment_in_parallel():
+@pytest.mark.parametrize("oversized", [False, True])
+def test_generation_runs_story_and_assessment_in_parallel(oversized):
     barrier = Barrier(2)
     shared = callback_shared(dry_run=True)
 
@@ -245,10 +246,9 @@ def test_generation_runs_story_and_assessment_in_parallel():
 
     def comments_run(_node, branch):
         barrier.wait(timeout=1)
-        branch.update(comment_fetch_succeeded=True, previous_review_comments=[])
+        branch.update(comment_fetch_succeeded=True, previous_review_comments=[{}] * 1001 if oversized else [])
 
-    def assessment_run(_node, branch):
-        branch.update(comment_analysis_succeeded=True, comment_analysis_results=[])
+    assessment_run = Mock(side_effect=lambda branch: branch.update(comment_analysis_succeeded=True, comment_analysis_results=[]))
 
     with patch("flows.code_reviews.review.nodes.ExecuteReviewSummary.run", story_run), \
             patch("flows.code_reviews.smart_diff.nodes.OrganizeSmartDiff.run", organize_run), \
@@ -256,13 +256,15 @@ def test_generation_runs_story_and_assessment_in_parallel():
             patch("flows.code_reviews.review.nodes.AnalyzePreviousCommentStatus.run", assessment_run):
         result = GenerateSmartDiffArtifacts().exec(shared)
 
+    assert assessment_run.call_count == (0 if oversized else 1)
     assert result == {
         "smart_diff_summary": "Story", "smart_diff_groups": [{"id": "g1"}],
-        "comment_assessment_status": "completed", "assessed_comment_count": 0,
+        "comment_assessment_status": "failed" if oversized else "completed",
+        "comment_assessments": None if oversized else [],
     }
 
 
-def test_comment_assessments_are_tagged_with_expected_sha():
+def test_comment_assessments_travel_with_the_smart_diff_callback():
     shared = callback_shared()
     shared.update({
         "merge_request_id": 99, "mr_author_id": 7,
@@ -276,13 +278,20 @@ def test_comment_assessments_are_tagged_with_expected_sha():
         }],
     })
     response = Mock()
-    response.json.return_value = {"success": True, "response": 1}
     with patch("flows.code_reviews.smart_diff.nodes.ArnoldAuth.get_auth_token", return_value="Bearer token"), \
-            patch("flows.code_reviews.smart_diff.nodes.requests.post", return_value=response) as post:
-        assert send_comment_assessments(shared) == 1
+            patch("flows.code_reviews.smart_diff.nodes.requests.put", return_value=response) as put, \
+            patch("flows.code_reviews.smart_diff.nodes.requests.post") as post:
+        send_callback(shared, "completed", comment_assessment_status="completed",
+                      comment_assessments=build_comment_assessments(shared))
 
-    assert post.call_args.kwargs["json"]["metadata"]["assessed_sha"] == "a" * 40
-    assert post.call_args.kwargs["json"]["comments"][0]["status"] == "applied"
+    post.assert_not_called()
+    payload = put.call_args.kwargs["json"]
+    assert payload["headSha"] == "a" * 40
+    assert payload["assessedCommentCount"] == 1
+    assert payload["commentAssessments"] == [{
+        "noteId": 21, "discussionId": "discussion-1", "hasSuggestion": False,
+        "status": "applied", "score": 0.9, "reasoning": "Fixed",
+    }]
 
 
 def test_parser_requires_pipeline_identity_inputs():

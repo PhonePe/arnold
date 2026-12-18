@@ -33,6 +33,7 @@ import com.phonepe.arnold.core.model.review.ReviewEventPayload;
 import com.phonepe.arnold.core.model.review.ReviewState;
 import com.phonepe.arnold.core.model.review.ReviewStateData;
 import com.phonepe.arnold.core.services.AnalysisDispatcher;
+import com.phonepe.arnold.core.services.AnalysisExecutionService;
 import com.phonepe.arnold.core.statemachine.StateMachine;
 import com.phonepe.arnold.core.statemachine.TransitionEvent;
 import com.phonepe.arnold.core.services.impl.ProjectionQueue;
@@ -42,8 +43,11 @@ import lombok.extern.slf4j.Slf4j;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
-import java.util.Map;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Map;
+import java.util.LinkedHashSet;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -60,6 +64,7 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
 
     private final AerospikeAnalysisRunStore runStore;
     private final AnalysisDispatcher dispatcher;
+    private final AnalysisExecutionService executions;
     private final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine;
     private final ArnoldSignalPublisher signals;
     private final ProjectionQueue projections;
@@ -67,11 +72,13 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
     @Inject
     public AnalysisOrchestratorImpl(final AerospikeAnalysisRunStore runStore,
                                     final AnalysisDispatcher dispatcher,
+                                    final AnalysisExecutionService executions,
                                     final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine,
                                     final ArnoldSignalPublisher signals,
                                     final ProjectionQueue projections) {
         this.runStore = runStore;
         this.dispatcher = dispatcher;
+        this.executions = executions;
         this.stateMachine = stateMachine;
         this.signals = signals;
         this.projections = projections;
@@ -94,20 +101,25 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
         if (existing.isPresent()) {
             return existing.get().id();
         }
+        final var selection = executions.prepareSelection(request.invokedBy(), request.execution());
         final var now = System.currentTimeMillis();
         final var run = new AnalysisRun(UUID.randomUUID().toString(), mrId, request.personaIds(), request.invokedBy(),
                 RUNNING, java.util.Map.of(), null, null, request.reviewPersonas(), request.requestFingerprint(), now,
                 now, request.execution());
         runStore.create(run);
         project(run);
+        final long pipelineId;
         try {
-            final var pipelineId = dispatcher.dispatch(mrId, run.id(), request.personaIds().get(0), request.rfcUrl(),
-                    request.jiraTickets(), request.reviewContext(), request.reviewPersonas());
-            updateDispatch(run.id(), pipelineId, null);
+            pipelineId = dispatcher.dispatch(mrId, run.id(), request.personaIds().get(0), request.rfcUrl(),
+                    request.jiraTickets(), request.reviewContext(), request.reviewPersonas(), selection);
         } catch (RuntimeException error) {
             updateDispatch(run.id(), null, "Could not start the Improve runner job");
-            throw error;
+            if (error instanceof ArnoldError) {
+                throw error;
+            }
+            throw ArnoldError.raise(ArnoldErrorCode.ANALYSIS_DISPATCH_FAILED).cause(error).build();
         }
+        updateDispatch(run.id(), pipelineId, null);
         return run.id();
     }
 
@@ -242,21 +254,72 @@ public class AnalysisOrchestratorImpl implements AnalysisOrchestrator {
         } else {
             title = "Analysis partially completed";
         }
+        signals.publish(new NotificationRequested("analysis_finished:" + run.id(), NotificationType.ANALYSIS_FINISHED,
+                "analysis", run.id(), java.util.Set.of(run.invokedBy()), title,
+                notificationBody(run, successes), reviewDeepLink(run), System.currentTimeMillis()));
+    }
+
+    /** First line is the merge request id (consumers resolve the MR from it); the rest are human-readable details. */
+    static String notificationBody(final AnalysisRun run, final long successes) {
+        final var lines = new ArrayList<String>();
+        lines.add(run.mergeRequestId());
+        findingsSummary(run, successes).ifPresent(lines::add);
+        final var personas = run.reviewPersonas().stream().map(ReviewPersonaSnapshot::name)
+                .filter(AnalysisOrchestratorImpl::hasText).distinct().toList();
+        if (!personas.isEmpty()) {
+            lines.add("Personas: " + String.join(", ", personas));
+        }
+        duration(run).ifPresent(lines::add);
+        failureReasons(run).ifPresent(lines::add);
+        return String.join("\n", lines);
+    }
+
+    private static Optional<String> findingsSummary(final AnalysisRun run, final long successes) {
         final var findings = run.results().values().stream()
                 .flatMap(result -> result.findings().stream()).toList();
         final var posted = findings.stream().filter(finding -> "posted".equals(finding.publicationStatus())).count();
         final var failed = findings.stream().filter(finding -> FAILED.equals(finding.publicationStatus())).count();
-        final var body = new StringBuilder(run.mergeRequestId());
+        final var counts = new ArrayList<String>();
         if (posted > 0) {
-            body.append("\n").append(posted).append(" comment").append(posted == 1 ? "" : "s").append(" posted");
+            counts.add(plural(posted, "comment") + " posted");
         }
         if (failed > 0) {
-            body.append("\n").append(failed).append(" comment").append(failed == 1 ? "" : "s")
-                    .append(" failed to post");
+            counts.add(plural(failed, "comment") + " failed to post");
         }
-        signals.publish(new NotificationRequested("analysis_finished:" + run.id(), NotificationType.ANALYSIS_FINISHED,
-                "analysis", run.id(), java.util.Set.of(run.invokedBy()), title, body.toString(),
-                reviewDeepLink(run), System.currentTimeMillis()));
+        if (!counts.isEmpty()) {
+            return Optional.of(String.join(" · ", counts));
+        }
+        return findings.isEmpty() && successes == run.personaIds().size()
+                ? Optional.of("No issues found")
+                : Optional.empty();
+    }
+
+    private static Optional<String> duration(final AnalysisRun run) {
+        final var tookSeconds = (run.updatedAt() - run.createdAt()) / 1000;
+        if (tookSeconds <= 0) {
+            return Optional.empty();
+        }
+        final var minutes = tookSeconds >= 60 ? tookSeconds / 60 + "m " : "";
+        return Optional.of("Took " + minutes + tookSeconds % 60 + "s");
+    }
+
+    private static Optional<String> failureReasons(final AnalysisRun run) {
+        final var reasons = new LinkedHashSet<String>();
+        if (hasText(run.failureDetail())) {
+            reasons.add(run.failureDetail());
+        }
+        run.results().values().stream().filter(result -> !result.succeeded())
+                .map(PersonaReviewResult::detail).filter(AnalysisOrchestratorImpl::hasText)
+                .forEach(reasons::add);
+        return reasons.isEmpty() ? Optional.empty() : Optional.of("Reason: " + String.join("; ", reasons));
+    }
+
+    private static String plural(final long count, final String noun) {
+        return count + " " + noun + (count == 1 ? "" : "s");
+    }
+
+    private static boolean hasText(final String value) {
+        return value != null && !value.isBlank();
     }
 
     private String reviewDeepLink(final AnalysisRun run) {

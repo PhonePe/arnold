@@ -46,14 +46,10 @@ class PersonaServiceImplTest {
     private final PersonaServiceImpl service = new PersonaServiceImpl(store);
 
     @Test
-    void testList_shouldReturnApprovedBuiltIns_whenCatalogIsEmpty() {
+    void testList_shouldReturnNothing_whenCatalogIsEmpty() {
         when(store.list()).thenReturn(List.of());
 
-        final var personas = service.list("user-1");
-
-        assertEquals(List.of("netra", "hayai", "kozo", "shinrai"),
-                personas.stream().map(persona -> persona.id()).toList());
-        assertTrue(personas.stream().allMatch(persona -> persona.status() == PersonaStatus.PUBLISHED));
+        assertTrue(service.list("user-1").isEmpty());
     }
 
     @Test
