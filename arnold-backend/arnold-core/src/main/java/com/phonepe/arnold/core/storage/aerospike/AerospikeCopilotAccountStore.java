@@ -31,7 +31,7 @@ public class AerospikeCopilotAccountStore extends AerospikeStore<CopilotAccount>
     @Inject
     public AerospikeCopilotAccountStore(final IAerospikeClient client, final ArnoldCoreConfiguration config,
                                         final ObjectMapper mapper) {
-        super(client, new NamespaceSet(config.getAerospikeStorageConfiguration().oauthStateSet().namespace(),
+        super(client, config.getAerospikeStorageConfiguration().copilotCredentialSetOrDefault(
                 config.getCopilotConfiguration().getCredentialSet()), mapper, CopilotAccount.class,
                 new DefaultErrorHandler<>());
     }

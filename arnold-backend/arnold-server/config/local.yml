@@ -164,6 +164,12 @@ serviceCoreConfiguration:
     forgeGroupSet:
       namespace: test
       set: arnold-forge-group-v1
+    copilotCredentialSet:
+      namespace: test
+      set: arnold-copilot-v1
+    copilotExecutionGrantSet:
+      namespace: test
+      set: arnold-copilot-v1-executions
 
   userSyncConfiguration:
     intervalMs: 900000

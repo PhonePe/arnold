@@ -68,7 +68,7 @@ variables (see [Environment variables](environment.md)).
 | `enabled` | `false` | Show and allow the Copilot harness |
 | `jobTokenExchangeEnabled` | `false` | Let runners exchange execution keys for users' tokens. Follows `COPILOT_ENABLED` |
 | `clientId` | | GitHub OAuth App (device flow) |
-| `credentialSet` | `arnold-copilot-v1` | Credential namespace; changing it disconnects everyone |
+| `credentialSet` | `arnold-copilot-v1` | Legacy credential set name, used only when `aerospikeStorageConfiguration.copilotCredentialSet` is unset. Changing the set disconnects everyone |
 | `encryptionKey` | | Base64 32-byte AES key for stored tokens |
 
 ## Full default file
