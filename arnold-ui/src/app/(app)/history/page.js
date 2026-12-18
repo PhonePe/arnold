@@ -27,7 +27,6 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { Overline } from '@/components/ui/Overline';
 import { UnavailableState } from '@/components/ui/UnavailableState';
 import { fetchAnalyses, fetchAnalysis, fetchGroupAnalyses, fetchGroupAnalysis, fetchHistoryRun, fetchUsers } from '@/lib/api';
-import { AnalysisFindings } from '@/components/composite/AnalysisFindings';
 import { AnalysisRunDetail } from '@/components/composite/AnalysisRunDetail';
 import { GroupAnalysisDetail } from '@/components/composite/GroupAnalysisDetail';
 import { parseChangeRequestId } from '@/lib/contracts';
@@ -50,9 +49,8 @@ function presentation(run) {
 }
 
 function mergeRequestLabel(run) {
-  if (run.repositoryPath) return `${run.repositoryPath} !${parseChangeRequestId(run.changeRequestId).number}`;
-  const { repositoryId, number } = parseChangeRequestId(run.changeRequestId);
-  return `Project ${repositoryId} · MR !${number}`;
+  const { provider, repositoryId, number } = parseChangeRequestId(run.changeRequestId);
+  return `${run.repositoryPath || `Project ${repositoryId}`} ${provider === 'GITHUB' ? '#' : '!'}${number}`;
 }
 
 function runTitle(run) {
@@ -435,39 +433,34 @@ function HistoryContent() {
 function RunDetail({ run, detailError, onOpenReview, onRunAgain }) {
   const state = presentation(run);
   const complete = terminalStatuses.has(run.runStatus);
-  const publishedFindings = run.findings.filter((finding) => finding.publicationStatus === 'posted').length;
   const pipeline = run.pipelineUrl
     ? <a href={run.pipelineUrl} className="text-accent-ink hover:underline" target="_blank" rel="noreferrer">{run.pipelineId} ↗</a>
     : (run.pipelineId || 'Starting…');
   return (
     <AnalysisRunDetail
-      title={mergeRequestLabel(run)}
+      key={run.runId}
+      title={/^https?:\/\//i.test(run.webUrl) ? <a href={run.webUrl} target="_blank" rel="noreferrer" className="text-accent-ink hover:underline">{mergeRequestLabel(run)} ↗</a> : mergeRequestLabel(run)}
       state={state}
-      progressLabel="Findings published"
-      progressValue={publishedFindings}
-      progressMax={run.findings.length}
+      elapsedSeconds={complete && (new Date(run.updatedAt) - new Date(run.createdAt)) / 1000}
+      findings={run.findings}
+      outcome={run.outcomeDetail && <p className={`mt-4 text-sm ${state.variant === 'error' ? 'text-bad' : 'text-muted'}`}>{run.outcomeDetail}</p>}
       personas={run.reviewPersonas}
       selection={run.personaSelection}
       usage={run.usage}
       metadata={[
-        ['Type', 'Single MR'],
-        ['Run ID', run.runId],
         ['Pipeline', pipeline],
         ['Harness', run.execution?.harness || 'Deployment default'],
         ['Model', run.execution?.model || 'Deployment default'],
-        ['Scope', '1 MR'],
         ['Workflows', `${run.completedPersonas}/${run.personaIds.length} completed`],
         ['Review state', run.reviewState.replaceAll('_', ' ')],
         ['Started', new Date(run.createdAt).toLocaleString()],
         ['Updated', new Date(run.updatedAt).toLocaleString()],
       ]}
       actions={<>
-        <Button className="w-full" variant={complete ? 'primary' : 'secondary'} onClick={onOpenReview}>{complete ? 'Open review' : <><RefreshCw className="h-4 w-4" aria-hidden="true" />View live review</>}</Button>
-        {complete ? <Button className="w-full" variant="secondary" onClick={onRunAgain}><Play className="h-4 w-4" aria-hidden="true" />Reuse settings</Button> : null}
+        <Button size="sm" variant={complete ? 'primary' : 'secondary'} onClick={onOpenReview}>{complete ? 'Open review' : <><RefreshCw className="h-4 w-4" aria-hidden="true" />View live review</>}</Button>
+        {complete && <Button size="sm" variant="secondary" onClick={onRunAgain}><Play className="h-4 w-4" aria-hidden="true" />Reuse settings</Button>}
       </>}
     >
-      {run.outcomeDetail ? <p className={`mt-4 border border-border bg-surface-2 p-3 text-sm leading-5 ${state.variant === 'error' ? 'text-bad' : 'text-muted'}`}>{run.outcomeDetail}</p> : null}
-      <AnalysisFindings findings={run.findings} personas={run.reviewPersonas} contextForFinding={() => mergeRequestLabel(run)} />
       {detailError ? <ErrorState className="mt-4" title="Could not update analysis" error={detailError} /> : null}
     </AnalysisRunDetail>
   );
