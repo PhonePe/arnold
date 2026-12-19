@@ -135,8 +135,8 @@ function AnalyzeContent() {
   const [url, setUrl] = useState(() => searchParams.get('url') || '');
   const [mergeRequest, setMergeRequest] = useState(null);
   const selectedTarget = scope === 'group' ? group : mergeRequest;
-  // The backend can only analyse GitLab merge request groups for now.
-  const unsupportedGroup = scope === 'group' && Boolean(group?.members.some((member) => member.mergeRequest.provider !== 'GITLAB'));
+  // The backend analyses a group on one forge at a time.
+  const unsupportedGroup = scope === 'group' && new Set(group?.members.map((member) => member.mergeRequest.provider)).size > 1;
   const targetId = selectedTarget?.id;
   const closedState = scope === 'single' && ['closed', 'merged'].includes(mergeRequest?.state?.toLowerCase()) ? mergeRequest.state.toLowerCase() : null;
   const [runId, setRunId] = useState(initialRunId);
@@ -841,7 +841,7 @@ function AnalyzeContent() {
             {stepKey !== 'summary' ? <Button onClick={() => goToStep(currentStep + 1)} disabled={currentStep === 1 && !selectedTarget}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button> : (
               <div className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => router.push('/queue')}>Cancel</Button>
-                {unsupportedGroup ? <p className="font-mono text-xs text-bad">Group analysis supports GitLab merge requests only. Remove GitHub pull requests from this group.</p> : null}
+                {unsupportedGroup ? <p className="font-mono text-xs text-bad">Group analysis needs every member on the same forge. Keep only GitLab merge requests or only GitHub pull requests in this group.</p> : null}
                 <Button size="lg" onClick={start} disabled={!executionReady || !selectedTarget || Boolean(closedState) || unsupportedGroup || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
               </div>
             )}
