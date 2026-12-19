@@ -92,7 +92,6 @@ class CopilotConnectionServiceCoverageTest {
     void constructorRequiresClientIdWhenEnabled() {
         config.setClientId(" ");
         assertThrows(IllegalArgumentException.class, () -> new CopilotConnectionService(config, store, github, clock));
-        assertThrows(IllegalArgumentException.class, () -> new CopilotConnectionService(config, store, github, clock));
     }
 
     @Test
