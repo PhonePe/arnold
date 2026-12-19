@@ -25,6 +25,12 @@ import java.util.Map;
 public interface RunnerDispatcher {
 
     /**
+     * Newline-separated {@code repositoryId=pullRequestUrl} entries for group jobs on GitHub. The dispatcher replaces
+     * it with {@code SCM_GITHUB_TOKENS}, a JSON map of repository id to installation token.
+     */
+    String GROUP_PULL_REQUESTS = "GROUP_PULL_REQUESTS";
+
+    /**
      * @param variables job variables, exposed to the runner as environment variables
      * @return the job id assigned by the runner mode
      */

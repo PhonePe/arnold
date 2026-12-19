@@ -45,6 +45,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class GroupAnalysisServiceCoverageTest {
@@ -102,10 +104,16 @@ class GroupAnalysisServiceCoverageTest {
     }
 
     private void stubLiveMembers() {
-        when(groups.get(GROUP)).thenReturn(Optional.of(new MergeRequestGroup(GROUP, "owner", "Feature", List.of(MR_1, MR_2), 1, 1)));
-        for (final var id : List.of(MR_1, MR_2)) {
+        stubLiveMembers(List.of(MR_1, MR_2));
+    }
+
+    private void stubLiveMembers(final List<String> ids) {
+        when(groups.get(GROUP)).thenReturn(Optional.of(new MergeRequestGroup(GROUP, "owner", "Feature", ids, 1, 1)));
+        for (final var id : ids) {
+            final var provider = VersionControlProviderType.valueOf(id.substring(0, id.indexOf(':')).toUpperCase());
+            final var github = provider == VersionControlProviderType.GITHUB;
             final var stored = mock(ChangeRequestRecord.class);
-            when(stored.provider()).thenReturn(VersionControlProviderType.GITLAB);
+            when(stored.provider()).thenReturn(provider);
             when(stored.webUrl()).thenReturn("url-" + id);
             when(changeRequests.record(id)).thenReturn(Optional.of(stored));
             final var mr = mock(MergeRequestResponse.class);
@@ -117,11 +125,13 @@ class GroupAnalysisServiceCoverageTest {
             when(mr.repositoryPath()).thenReturn("team/api");
             when(mr.title()).thenReturn("API");
             when(mr.description()).thenReturn("");
-            when(mr.webUrl()).thenReturn("https://gitlab.example/team/api/-/merge_requests/" + id);
+            final var number = id.substring(id.lastIndexOf(':') + 1);
+            when(mr.webUrl()).thenReturn(github ? "https://github.com/team/api/pull/" + number
+                    : "https://gitlab.example/team/api/-/merge_requests/" + id);
             when(mr.sourceBranch()).thenReturn("feature");
             when(mr.targetBranch()).thenReturn("main");
-            when(changeRequests.resolve(VersionControlProviderType.GITLAB, "url-" + id, "owner")).thenReturn(mr);
-            when(changeRequests.listDiffVersions(VersionControlProviderType.GITLAB, 42L, mr.number(), "owner")).thenReturn(List.of(
+            when(changeRequests.resolve(provider, "url-" + id, "owner")).thenReturn(mr);
+            when(changeRequests.listDiffVersions(provider, 42L, mr.number(), "owner")).thenReturn(List.of(
                     new MergeRequestDiffVersionResponse(1, "old", "old", "old", 1, "t"),
                     new MergeRequestDiffVersionResponse(2, "base", "start", "head", 2, "t")));
         }
@@ -208,6 +218,47 @@ class GroupAnalysisServiceCoverageTest {
         verify(locks).release(anyString(), anyString());
         assertEquals("queued", response.runStatus());
         assertEquals("https://pipeline/77", response.pipelineUrl());
+    }
+
+    @Test
+    void testStart_shouldPassPullRequestsForTokens_whenGroupIsOnGitHub() {
+        stubLiveMembers(List.of("github:42:1", "github:42:2"));
+        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of());
+        when(store.list()).thenReturn(List.of());
+        doAnswer(call -> {
+            saved.set(call.getArgument(0));
+            return null;
+        }).when(store).create(any(GroupAnalysisRun.class));
+
+        service.start("owner", GROUP, new StartRequest(null, null, null, null, null));
+
+        verify(pipelines).submit(argThat(variables -> "group_review".equals(variables.get("WORKFLOW"))
+                && ("42=https://github.com/team/api/pull/1\n42=https://github.com/team/api/pull/2")
+                .equals(variables.get(RunnerDispatcher.GROUP_PULL_REQUESTS))));
+    }
+
+    @Test
+    void testStart_shouldNotPassPullRequests_whenGroupIsOnGitLab() {
+        stubLiveMembers();
+        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of());
+        when(store.list()).thenReturn(List.of());
+        doAnswer(call -> {
+            saved.set(call.getArgument(0));
+            return null;
+        }).when(store).create(any(GroupAnalysisRun.class));
+
+        service.start("owner", GROUP, new StartRequest(null, null, null, null, null));
+
+        verify(pipelines).submit(argThat(variables -> !variables.containsKey(RunnerDispatcher.GROUP_PULL_REQUESTS)));
+    }
+
+    @Test
+    void testStart_shouldReject_whenGroupMixesForges() {
+        stubLiveMembers(List.of(MR_1, "github:42:2"));
+
+        assertEquals(ArnoldErrorCode.WRONG_INPUT_ERROR,
+                code(() -> service.start("owner", GROUP, new StartRequest(null, null, null, null, null))));
+        verify(pipelines, never()).submit(any());
     }
 
     @Test
