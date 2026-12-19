@@ -59,6 +59,8 @@ public record AerospikeStorageConfiguration(
         @NotNull
         @NotEmpty NamespaceSet groupAnalysisRunSet,
         NamespaceSet runnerJobSet,
+        NamespaceSet personaSubscriptionSet,
+        NamespaceSet personaSubscriptionAuditSet,
         NamespaceSet forgeProjectSet,
         NamespaceSet forgeGroupSet,
         @NotNull
@@ -73,6 +75,16 @@ public record AerospikeStorageConfiguration(
      */
     public NamespaceSet runnerJobSetOrDefault() {
         return runnerJobSet != null ? runnerJobSet : new NamespaceSet(reviewSet.namespace(), "arnold-runner-job-v1");
+    }
+
+    public NamespaceSet personaSubscriptionSetOrDefault() {
+        return personaSubscriptionSet != null ? personaSubscriptionSet
+                : new NamespaceSet(personaSet.namespace(), "arnold-persona-subscription-v1");
+    }
+
+    public NamespaceSet personaSubscriptionAuditSetOrDefault() {
+        return personaSubscriptionAuditSet != null ? personaSubscriptionAuditSet
+                : new NamespaceSet(personaSet.namespace(), "arnold-persona-sub-audit-v1");
     }
 
     public NamespaceSet forgeProjectSetOrDefault() {
