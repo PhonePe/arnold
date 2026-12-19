@@ -115,6 +115,21 @@ class GroupAnalysisServiceTest {
     }
 
     @Test
+    void testUpdate_shouldAcceptForgeCommentAnchors_andRejectOthers() {
+        final var base = "https://gitlab.example/team/api/-/merge_requests/1";
+        for (final var anchor : List.of("#note_1", "#discussion_r2", "#issuecomment-3")) {
+            final var finding = new GroupAnalysisResponse.Finding("finding", "gitlab:42:1", "head", "api.java", "api.java",
+                    1, "Issue", List.of(), "posted", base + anchor);
+            assertDoesNotThrow(() -> GroupAnalysisService.applyUpdate(run(), new GroupAnalysisResponse.Update("execution",
+                    "worker", 1, "running", Map.of(), List.of(finding), null, null, null)));
+        }
+        final var foreign = new GroupAnalysisResponse.Finding("finding", "gitlab:42:1", "head", "api.java", "api.java",
+                1, "Issue", List.of(), "posted", base + "#elsewhere");
+        assertThrows(RuntimeException.class, () -> GroupAnalysisService.applyUpdate(run(),
+                new GroupAnalysisResponse.Update("execution", "worker", 1, "running", Map.of(), List.of(foreign), null, null, null)));
+    }
+
+    @Test
     void testUpdate_shouldRejectFinding_whenRevisionOrDestinationInvalid() {
         final var finding = new GroupAnalysisResponse.Finding("finding", "gitlab:42:1", "old-head", "api.java", "api.java",
                 1, "Issue", List.of(), "pending", null);
