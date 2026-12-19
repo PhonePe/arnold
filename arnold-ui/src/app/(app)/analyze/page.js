@@ -135,6 +135,8 @@ function AnalyzeContent() {
   const [url, setUrl] = useState(() => searchParams.get('url') || '');
   const [mergeRequest, setMergeRequest] = useState(null);
   const selectedTarget = scope === 'group' ? group : mergeRequest;
+  // The backend can only analyse GitLab merge request groups for now.
+  const unsupportedGroup = scope === 'group' && Boolean(group?.members.some((member) => member.mergeRequest.provider !== 'GITLAB'));
   const targetId = selectedTarget?.id;
   const closedState = scope === 'single' && ['closed', 'merged'].includes(mergeRequest?.state?.toLowerCase()) ? mergeRequest.state.toLowerCase() : null;
   const [runId, setRunId] = useState(initialRunId);
@@ -265,23 +267,20 @@ function AnalyzeContent() {
   useEffect(() => {
     if (scope !== 'group') return undefined;
     const controller = new AbortController();
-    if (initialGroupId && groups?.every((item) => item.id !== initialGroupId)) {
-      fetchMergeRequestGroup(initialGroupId, { signal: controller.signal }).then((group) => {
-        setGroups((current) => {
-          const next = current ? [...current] : [];
-          if (!next.some((item) => item.id === group.id)) next.push(group);
-          return next;
-        });
-        setGroupError(null);
-      }).catch((nextError) => !controller.signal.aborted && setGroupError(nextError));
-      return () => controller.abort();
-    }
-    fetchMergeRequestGroups({ signal: controller.signal }).then((result) => {
-      setGroups(result.groups);
+    const { signal } = controller;
+    (async () => {
+      const result = await fetchMergeRequestGroups({ signal });
+      let nextGroups = result.groups;
+      // A deep-linked group may not be in the caller's own list (e.g. shared with them).
+      if (initialGroupId && !nextGroups.some((item) => item.id === initialGroupId)) {
+        nextGroups = [...nextGroups, await fetchMergeRequestGroup(initialGroupId, { signal })];
+      }
+      if (signal.aborted) return;
+      setGroups(nextGroups);
       setGroupError(null);
-    }).catch((nextError) => !controller.signal.aborted && setGroupError(nextError));
+    })().catch((nextError) => !signal.aborted && setGroupError(nextError));
     return () => controller.abort();
-  }, [scope, initialGroupId, groups]);
+  }, [scope, initialGroupId]);
 
   useEffect(() => {
     if (runId) return undefined;
@@ -450,7 +449,7 @@ function AnalyzeContent() {
   }
 
   async function start() {
-    if (!executionReady || closedState) return;
+    if (!executionReady || closedState || unsupportedGroup) return;
     setStatus('starting');
     setError(null);
     try {
@@ -842,7 +841,8 @@ function AnalyzeContent() {
             {stepKey !== 'summary' ? <Button onClick={() => goToStep(currentStep + 1)} disabled={currentStep === 1 && !selectedTarget}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button> : (
               <div className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => router.push('/queue')}>Cancel</Button>
-                <Button size="lg" onClick={start} disabled={!executionReady || !selectedTarget || Boolean(closedState) || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
+                {unsupportedGroup ? <p className="font-mono text-xs text-bad">Group analysis supports GitLab merge requests only. Remove GitHub pull requests from this group.</p> : null}
+                <Button size="lg" onClick={start} disabled={!executionReady || !selectedTarget || Boolean(closedState) || unsupportedGroup || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
               </div>
             )}
           </div>
