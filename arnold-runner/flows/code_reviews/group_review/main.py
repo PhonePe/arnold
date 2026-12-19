@@ -69,8 +69,9 @@ def main():
     args = parser.parse_args()
     url = get_env_optional("ARNOLD_URL")
     token = os.environ.get("GITLAB_ACCESS_TOKEN") or os.environ.get("SCM_GITHUB_TOKEN")
-    if not url or not token:
-        raise ValueError("ARNOLD_URL and an SCM token (GITLAB_ACCESS_TOKEN or SCM_GITHUB_TOKEN) are required")
+    if not url or not (token or os.environ.get("SCM_GITHUB_TOKENS")):
+        raise ValueError("ARNOLD_URL and an SCM token (GITLAB_ACCESS_TOKEN, SCM_GITHUB_TOKEN or SCM_GITHUB_TOKENS)"
+                         " are required")
     execute(Callback(url, args.run_id, args.execution_id), token)
 
 

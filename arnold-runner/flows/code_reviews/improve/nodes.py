@@ -1285,6 +1285,7 @@ def discussion_comments(mr):
                 "body": note.get("body", ""),
                 "discussion_id": discussion.id,
                 "note_id": note.get("id"),
+                "web_url": note.get("web_url"),
             })
     return comments
 

@@ -36,6 +36,12 @@ def members():
                  headSha=str(i) * 40) for i in (1, 2)]
 
 
+def github_members():
+    return [dict(member, mergeRequestId=f"github:{index}:{index}", projectId=index, iid=index,
+                 webUrl=f"https://github.com/acme/repo{index}/pull/{index}")
+            for index, member in enumerate(members(), start=1)]
+
+
 def changes():
     return {member["mergeRequestId"]: [dict(new_path="api.py", old_path="api.py", status="M",
                                          diff="@@ -1,2 +1,2 @@\n-old\n+new\n context\n")]
@@ -158,6 +164,73 @@ def test_publication_routes_primary_mr_and_reconciles_existing_marker():
     assert payload["position"]["head_sha"] == "2" * 40
     assert [finding["publicationStatus"] for finding in findings] == ["posted", "posted"]
     assert findings[0]["commentUrl"].endswith("#note_7")
+
+
+def test_github_publication_records_the_forge_comment_url():
+    gh_members = github_members()
+    gh_changes = {member["mergeRequestId"]: changes()[f"gitlab:{member['projectId']}:1"] for member in gh_members}
+    findings = group.normalize_findings([raw("github:1:1"), raw("github:2:2")], gh_members, gh_changes, "run")
+    review_url = "https://github.com/acme/repo1/pull/1#discussion_r11"
+    existing_url = "https://github.com/acme/repo2/pull/2#issuecomment-22"
+    mrs = {member["mergeRequestId"]: Mock() for member in gh_members}
+    mrs["github:1:1"].discussions.list.return_value = []
+    mrs["github:1:1"].discussions.create.return_value.attributes = {"notes": [{"id": 11, "web_url": review_url}]}
+    mrs["github:2:2"].discussions.list.return_value = [SimpleNamespace(id="issue:22", attributes={
+        "notes": [{"id": 22, "body": findings[1]["body"], "web_url": existing_url}]})]
+    with patch.object(group, "ensure_fresh", return_value=mrs):
+        group.publish(findings, gh_members, "token", callback(), {})
+    assert [finding["commentUrl"] for finding in findings] == [review_url, existing_url]
+    mrs["github:2:2"].discussions.create.assert_not_called()
+
+
+def test_comment_url_ignores_links_outside_the_member():
+    member = github_members()[0]
+    assert group.comment_url(member, 5, "https://github.com/evil/repo/pull/1#discussion_r5") == member["webUrl"] + "#note_5"
+    assert group.comment_url(members()[0], 5) == members()[0]["webUrl"] + "#note_5"
+
+
+def test_member_credentials_expose_the_repository_token_and_restore_the_job_token(monkeypatch):
+    monkeypatch.setenv("SCM_GITHUB_TOKENS", json.dumps({"1": "ghs_repo1"}))
+    monkeypatch.setenv("SCM_GITHUB_TOKEN", "ghs_job")
+    gh_member, other = github_members()
+    with group.member_credentials(gh_member):
+        assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_repo1"
+    assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_job"
+    with group.member_credentials(other):
+        assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_job"
+    monkeypatch.delenv("SCM_GITHUB_TOKEN")
+    with group.member_credentials(gh_member):
+        assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_repo1"
+    assert "SCM_GITHUB_TOKEN" not in group.os.environ
+
+
+def test_member_credentials_leave_gitlab_members_alone(monkeypatch):
+    monkeypatch.setenv("SCM_GITHUB_TOKENS", json.dumps({"1": "ghs_repo1"}))
+    monkeypatch.delenv("SCM_GITHUB_TOKEN", raising=False)
+    with group.member_credentials(members()[0]):
+        assert "SCM_GITHUB_TOKEN" not in group.os.environ
+
+
+def test_member_mr_connects_with_the_member_repository_token(monkeypatch):
+    monkeypatch.setenv("SCM_GITHUB_TOKENS", json.dumps({"1": "ghs_repo1"}))
+    monkeypatch.delenv("SCM_GITHUB_TOKEN", raising=False)
+    seen = {}
+
+    def connect(url, private_token=None, timeout=None):
+        seen["token"] = group.scm.github_token(private_token)
+        client = Mock()
+        client.projects.get.return_value.mergerequests.get.return_value = "pr"
+        return client
+
+    with patch.object(group.scm, "connect", side_effect=connect):
+        assert group.member_mr(github_members()[0], None) == "pr"
+    assert seen["token"] == "ghs_repo1"
+
+
+def test_member_context_uses_forge_reference_style():
+    gh_member, other = github_members()
+    assert "MR=#2" in build_group_member_context([gh_member, other], gh_member)
+    assert "MR=!1" in build_group_member_context(members(), members()[1])
 
 
 def test_uncertain_publication_is_not_blindly_repeated():

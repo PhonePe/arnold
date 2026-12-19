@@ -247,6 +247,7 @@ def _review_note(comment: dict) -> dict:
         "system": False,
         "author": {"id": user.get("id"), "username": user.get("login")},
         "created_at": comment.get("created_at"),
+        "web_url": comment.get("html_url"),
         "position": {
             "new_path": comment.get("path"),
             "old_path": comment.get("path"),
@@ -268,7 +269,8 @@ class _Note:
 
     def attributes_as_note(self) -> dict:
         return {"id": self.id, "body": self.body, "system": False, "author": self.author,
-                "created_at": self.attributes.get("created_at"), "position": None}
+                "created_at": self.attributes.get("created_at"), "web_url": self.attributes.get("html_url"),
+                "position": None}
 
     def get(self, key, default=None):
         return self.attributes_as_note().get(key, default)
