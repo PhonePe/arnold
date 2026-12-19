@@ -14,6 +14,8 @@
 
 """Prompts used by the grouped merge-request review flow."""
 
+from utils import scm
+
 
 GROUP_REVIEW_SYSTEM_MESSAGE = """\
 You review an immutable, pinned multi-repository snapshot.
@@ -45,12 +47,17 @@ Rules:
 """
 
 
+def change_ref(member):
+    """``#12`` for GitHub pull requests, ``!12`` for GitLab merge requests."""
+    return f"#{member['iid']}" if scm.is_github(member["webUrl"]) else f"!{member['iid']}"
+
+
 def build_group_member_context(members, current):
     """Build the cross-repository context appended to a member review."""
     current_checkout = current.get("checkout", "pending")
     siblings = "\n".join(
         f"- mergeRequestId={member['mergeRequestId']}; "
-        f"repository={member['repositoryPath']}; MR=!{member['iid']}; "
+        f"repository={member['repositoryPath']}; MR={change_ref(member)}; "
         f"checkout=../{member.get('checkout', 'pending')}; "
         f"base={member['baseSha']}; start={member['startSha']}; head={member['headSha']}; "
         f"title={member['title']!r}"

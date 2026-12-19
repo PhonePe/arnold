@@ -15,9 +15,11 @@
 """Nodes and helpers for reviewing pinned merge-request groups."""
 
 import argparse
+from contextlib import contextmanager
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -336,12 +338,42 @@ class Callback:
                     raise
 
 
+@contextmanager
+def member_credentials(member):
+    """Expose the installation token Arnold minted for this member's GitHub repository as ``SCM_GITHUB_TOKEN``.
+
+    Every GitHub call in the runner (API client, clone URL) reads that variable, and group members can sit in
+    repositories of different GitHub App installations.
+    """
+    token = json.loads(os.environ.get("SCM_GITHUB_TOKENS") or "{}").get(str(member["projectId"]))
+    if not token or not scm.is_github(member["webUrl"]):
+        yield
+        return
+    previous = os.environ.get("SCM_GITHUB_TOKEN")
+    os.environ["SCM_GITHUB_TOKEN"] = token
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("SCM_GITHUB_TOKEN", None)
+        else:
+            os.environ["SCM_GITHUB_TOKEN"] = previous
+
+
+def comment_url(member, note_id, web_url=None):
+    """Link to a posted comment; GitHub returns its own anchor, GitLab notes use ``#note_<id>``."""
+    if web_url and web_url.startswith(member["webUrl"] + "#"):
+        return web_url
+    return f"{member['webUrl']}#note_{note_id}"
+
+
 def member_mr(member, token):
     parsed = urlparse(member["webUrl"])
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("Invalid member GitLab URL")
-    client = scm.connect(f"{parsed.scheme}://{parsed.netloc}", private_token=token, timeout=60)
-    return client.projects.get(member["projectId"]).mergerequests.get(member["iid"])
+        raise ValueError("Invalid member merge request URL")
+    with member_credentials(member):
+        client = scm.connect(f"{parsed.scheme}://{parsed.netloc}", private_token=token, timeout=60)
+        return client.projects.get(member["projectId"]).mergerequests.get(member["iid"])
 
 
 def ensure_fresh(members, token, member_mr_fn=None):
@@ -779,7 +811,7 @@ def publish(findings, members, token, callback, states, ensure_fresh_fn=None):
         if existing:
             finding.update(
                 publicationStatus="posted",
-                commentUrl=f"{member['webUrl']}#note_{existing['note_id']}",
+                commentUrl=comment_url(member, existing["note_id"], existing.get("web_url")),
             )
         elif finding["publicationStatus"] == "unknown":
             continue
@@ -799,10 +831,10 @@ def publish(findings, members, token, callback, states, ensure_fresh_fn=None):
                 )
             try:
                 discussion = mr.discussions.create(payload)
-                note_id = discussion.attributes["notes"][0]["id"]
+                note = discussion.attributes["notes"][0]
                 finding.update(
                     publicationStatus="posted",
-                    commentUrl=f"{member['webUrl']}#note_{note_id}",
+                    commentUrl=comment_url(member, note["id"], note.get("web_url")),
                 )
             except gitlab.exceptions.GitlabCreateError as error:
                 if error.response_code and 400 <= error.response_code < 500:
@@ -879,13 +911,14 @@ class PrepareGroupMembers(Node):
             mid = member["mergeRequestId"]
             shared["states"][mid] = "reviewed" if mid in shared["member_reviews"] else "preparing"
             shared["callback"].update("running", shared["states"], shared["findings"])
-            prepared[mid], changes[mid] = prepare(
-                member,
-                manifest["context"],
-                manifest["reviewPersonas"],
-                root,
-                index,
-            )
+            with member_credentials(member):
+                prepared[mid], changes[mid] = prepare(
+                    member,
+                    manifest["context"],
+                    manifest["reviewPersonas"],
+                    root,
+                    index,
+                )
             member["checkout"] = f"member-{index}"
         (root / "group_context.json").write_text(
             json.dumps(context, indent=2, sort_keys=True),
