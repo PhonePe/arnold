@@ -109,12 +109,17 @@ public class AnalysisServiceImpl implements AnalysisService {
     public AnalysisResponse start(final StartAnalysisRequest request, final String userId) {
         final var record = target(request);
         final var changeRequestId = request.getMergeRequestId();
+        if (request.getSelectionDigest() != null) {
+            // A resubmission of the confirmed preview returns its run even if subscriptions changed since it started.
+            final var confirmed = fingerprint(request, request.getSelectionDigest(), record);
+            final var active = active(changeRequestId)
+                    .filter(run -> Objects.equals(run.invokedBy(), userId) && confirmed.equals(run.requestFingerprint()));
+            if (active.isPresent()) return response(active.get(), ReviewState.ANALYSING);
+        }
         final var resolved = resolve(userId, request, record);
         final var selection = resolved.selection();
         PersonaSelectionResolver.checkDigest(selection, request.getSelectionDigest());
-        final var fingerprint = personas.digest(java.util.Arrays.asList(request.getPersonaIds(), selection.selectionDigest(),
-                request.getRfcUrl(), request.getJiraTickets(), request.getReviewContext(), request.getExecution(),
-                record.headSha(), record.targetBranch()));
+        final var fingerprint = fingerprint(request, selection.selectionDigest(), record);
         final var lockId = "analysis-start:" + changeRequestId;
         final var contender = java.util.UUID.randomUUID().toString();
         if (!locks.acquireOrRenew(lockId, contender, 120_000).leader()) {
@@ -135,9 +140,18 @@ public class AnalysisServiceImpl implements AnalysisService {
 
     }
 
+    private String fingerprint(StartAnalysisRequest request, String selectionDigest, ChangeRequestRecord record) {
+        return personas.digest(java.util.Arrays.asList(request.getPersonaIds(), selectionDigest,
+                request.getRfcUrl(), request.getJiraTickets(), request.getReviewContext(), request.getExecution(),
+                record.headSha(), record.targetBranch()));
+    }
+
     private java.util.Optional<AnalysisRun> active(String changeRequestId) {
-        return runStore.list().stream().filter(r -> changeRequestId.equals(r.mergeRequestId())
-                && "running".equals(r.status()) && !orchestrator.isAbandoned(r.id())).findFirst();
+        return stateMachine.currentState(changeRequestId)
+                .filter(current -> current.state() == ReviewState.ANALYSING)
+                .map(StateInfo::data).map(ReviewStateData::analysisRunId)
+                .flatMap(runStore::get)
+                .filter(r -> "running".equals(r.status()) && !orchestrator.isAbandoned(r.id()));
     }
 
     private AnalysisResponse invoke(StartAnalysisRequest request, String userId, String changeRequestId,

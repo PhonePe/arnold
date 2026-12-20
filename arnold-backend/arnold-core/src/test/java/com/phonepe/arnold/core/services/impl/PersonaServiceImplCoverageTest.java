@@ -197,6 +197,19 @@ class PersonaServiceImplCoverageTest {
         verify(store, never()).delete("live");
     }
 
+    @Test
+    void testDelete_shouldKeepPersona_whenSubscriptionCleanupFails() {
+        final var subscriptions = mock(PersonaSubscriptionService.class);
+        final var withSubscriptions = new PersonaServiceImpl(store, subscriptions);
+        when(store.getWithVersion("draft")).thenReturn(
+                Optional.of(Versioned.of(persona("draft", PersonaStatus.DRAFT, 2, 1, "user-1"), 1L)));
+        doThrow(ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build())
+                .when(subscriptions).removeDeleted("draft", "user-1");
+
+        assertCode(ArnoldErrorCode.CONFLICT_ERROR, () -> withSubscriptions.delete("user-1", "draft", 2));
+        verify(store, never()).delete("draft");
+    }
+
     private ArnoldErrorCode createWith(final PersonaPolicy policy, final List<String> contributors) {
         return createError(policy, contributors).getErrorCode();
     }

@@ -96,6 +96,23 @@ public class PersonaSelectionResolverTest {
     }
 
     @Test
+    void testResolve_shouldFallBackToPersonalSubscriptions_whenCatalogIsUnavailable() {
+        final var records = List.of(change("a"));
+        when(subscriptions.sources("u", records)).thenThrow(ArnoldError.raise(ArnoldErrorCode.CATALOG_UNAVAILABLE).build());
+        when(subscriptions.personal("u")).thenReturn(List.of("y"));
+        when(personas.get(eq("u"), anyString())).thenAnswer(call -> persona(call.getArgument(1), 1));
+        final var selection = resolver.resolve("u", records, false, List.of("m"), null).selection();
+        assertEquals(List.of("m", "y"), selection.passes().get(0).effectiveIds());
+        assertEquals(List.of("personal"), selection.passes().get(0).reviewers().get(1).sources());
+        assertEquals(1, selection.warnings().size());
+        assertTrue(selection.violations().isEmpty());
+
+        doThrow(ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build()).when(subscriptions).sources("u", records);
+        assertEquals(ArnoldErrorCode.NOT_FOUND_ERROR, assertThrows(ArnoldError.class,
+                () -> resolver.resolve("u", records, false, null, null)).getErrorCode());
+    }
+
+    @Test
     void testResolve_shouldApplyConfiguredManualLimitToSingleAndGroupSelections() {
         config.getPersonaSubscriptions().setMaxManualPicks(4);
         config.setRunner(new RunnerConfiguration());

@@ -139,7 +139,14 @@ public class ForgeCatalogService {
                 final var current = projects.getWithVersion(candidate.id());
                 if (current.isEmpty() || current.get().value().ancestorKeys() != null) break;
                 final var project = current.get().value();
-                final var ancestors = lineage(project.ownerKey()).stream().map(ForgeGroup::id).toList();
+                final List<String> ancestors;
+                try {
+                    ancestors = lineage(project.ownerKey()).stream().map(ForgeGroup::id).toList();
+                } catch (ArnoldError broken) {
+                    // verified() repairs this project the next time it is reviewed; don't block the rest of the backfill.
+                    log.warn("Skipping ancestor backfill for catalog project {}", project.id(), broken);
+                    break;
+                }
                 try {
                     projects.checkAndUpdate(project.withAncestors(ancestors), current.get().version());
                     break;

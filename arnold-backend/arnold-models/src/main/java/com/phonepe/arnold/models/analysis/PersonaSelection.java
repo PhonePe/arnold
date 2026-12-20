@@ -20,7 +20,18 @@ import java.util.List;
 
 public record PersonaSelection(List<String> manualReviewPersonaIds, List<String> excludedReviewPersonaIds,
                               String selectionDigest, List<Pass> passes, int assignments, int assignmentLimit,
-                              List<String> violations, Integer manualPickLimit) {
+                              List<String> violations, Integer manualPickLimit, List<String> warnings) {
+    public PersonaSelection {
+        warnings = warnings == null ? List.of() : List.copyOf(warnings);
+    }
+
+    public PersonaSelection(List<String> manualReviewPersonaIds, List<String> excludedReviewPersonaIds,
+                            String selectionDigest, List<Pass> passes, int assignments, int assignmentLimit,
+                            List<String> violations, Integer manualPickLimit) {
+        this(manualReviewPersonaIds, excludedReviewPersonaIds, selectionDigest, passes, assignments, assignmentLimit,
+                violations, manualPickLimit, null);
+    }
+
     public record Pass(String passId, List<Reviewer> reviewers, int count, int limit) {
         public List<String> effectiveIds() {
             return reviewers.stream().filter(r -> !r.excluded()).map(Reviewer::id).toList();

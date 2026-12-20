@@ -56,7 +56,21 @@ public class PersonaSelectionResolver {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
         }
         final var excluded = excludedIds == null ? List.<String>of() : excludedIds.stream().distinct().sorted().toList();
-        final var memberships = subscriptions.sources(user, changes);
+        final var warnings = new ArrayList<String>();
+        Map<String, Map<String, List<String>>> found;
+        try {
+            found = subscriptions.sources(user, changes);
+        } catch (ArnoldError error) {
+            if (error.getErrorCode() != ArnoldErrorCode.CATALOG_UNAVAILABLE) throw error;
+            // Project and namespace defaults need verified ancestry; a forge outage must not block reviews.
+            final var personal = new LinkedHashMap<String, List<String>>();
+            subscriptions.personal(user).forEach(id -> personal.put(id, List.of("personal")));
+            found = new HashMap<>();
+            for (final var change : changes) found.put(change.id(), personal);
+            warnings.add("Project and namespace subscriptions are unavailable because repository ancestry could not be verified. "
+                    + "Only personal subscriptions and manual picks apply.");
+        }
+        final var memberships = found;
         final var scopes = new LinkedHashMap<String, Map<String, List<String>>>();
         changes.forEach(change -> scopes.put(change.id(), memberships.getOrDefault(change.id(), Map.of())));
         if (group) {
@@ -106,7 +120,8 @@ public class PersonaSelectionResolver {
                 "%d specialist assignments; group limit %d.".formatted(total, limits.getMaxGroupAssignments()));
         if (!compatible(passes)) violations.add("The configured runner does not support this selection. Upgrade the runner or reduce the selection.");
         final var selection = new PersonaSelection(manual, excluded, digest(refs), List.copyOf(passes), total,
-                group ? limits.getMaxGroupAssignments() : limits.getMaxPerPass(), List.copyOf(violations), limits.getMaxManualPicks());
+                group ? limits.getMaxGroupAssignments() : limits.getMaxPerPass(), List.copyOf(violations), limits.getMaxManualPicks(),
+                warnings);
         return new Resolved(selection, List.copyOf(effective.values()));
     }
 

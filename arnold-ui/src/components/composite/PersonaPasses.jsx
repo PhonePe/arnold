@@ -69,6 +69,9 @@ export function PersonaPasses({ selection, members = [], onToggle, updating = fa
         </li>)}</ul>
       </div>;
     })}
+    {selection.warnings?.length ? <div role="status" className="border border-warn p-3 text-sm text-fg">
+      {selection.warnings.map((message) => <p key={message}>{message}</p>)}
+    </div> : null}
     {selection.violations.length ? <div role="alert" className="border border-bad p-3 text-sm text-bad">
       {selection.violations.map((message) => <p key={message}>{message}</p>)}
       <p>Skip an automatic persona or remove a manual pick to fit the limit.</p>

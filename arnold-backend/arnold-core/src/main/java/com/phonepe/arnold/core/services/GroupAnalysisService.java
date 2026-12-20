@@ -78,6 +78,13 @@ public class GroupAnalysisService {
         final var group = group(groupId);
         final var records = targets(group);
         final var members = snapshot(userId, records);
+        if (request.selectionDigest() != null) {
+            // A resubmission of the confirmed preview returns its run even if subscriptions changed since it started.
+            final var confirmed = activeRun(groupId).filter(run -> run.result().personaSelection() != null
+                    && request.selectionDigest().equals(run.result().personaSelection().selectionDigest())
+                    && sameRequest(run, userId, request, members));
+            if (confirmed.isPresent()) return view(confirmed.get());
+        }
         final var resolved = resolve(userId, records, request);
         final var selection = resolved.selection();
         PersonaSelectionResolver.checkDigest(selection, request.selectionDigest());
@@ -120,13 +127,17 @@ public class GroupAnalysisService {
                         .map(r -> Map.entry(r.id(), r.version())).toList()
                         .equals(run.reviewPersonas().stream().sorted(Comparator.comparing(Persona::id))
                                 .map(r -> Map.entry(r.id(), r.version())).toList()));
-        final var ctx = run.context();
-        if (matches && user.equals(run.invokedBy()) && Objects.equals(ctx.execution(), request.execution())
-                && Objects.equals(ctx.rfcUrl(), request.rfcUrl()) && Objects.equals(ctx.reviewContext(), request.reviewContext())
-                && Objects.equals(ctx.jiraTickets(), request.jiraTickets()) && sameRevisions(run.result().members(), members)) {
+        if (matches && sameRequest(run, user, request, members)) {
             return view(run);
         }
         throw ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).details(Map.of("runId", run.id())).build();
+    }
+
+    private boolean sameRequest(GroupAnalysisRun run, String user, StartRequest request, List<Member> members) {
+        final var ctx = run.context();
+        return user.equals(run.invokedBy()) && Objects.equals(ctx.execution(), request.execution())
+                && Objects.equals(ctx.rfcUrl(), request.rfcUrl()) && Objects.equals(ctx.reviewContext(), request.reviewContext())
+                && Objects.equals(ctx.jiraTickets(), request.jiraTickets()) && sameRevisions(run.result().members(), members);
     }
 
     public List<GroupAnalysisResponse> list(final String groupId, final Long before, final int limit) {

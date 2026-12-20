@@ -111,8 +111,9 @@ public class PersonaServiceImpl implements PersonaService {
         if (current.value().systemOwned() || current.value().status() != PersonaStatus.DRAFT) {
             throw ArnoldError.raise(ArnoldErrorCode.OPERATION_NOT_ALLOWED).build();
         }
-        store.delete(personaId);
+        // Unsubscribe first so a failed cleanup leaves the persona in place and the delete can be retried.
         subscriptions.removeDeleted(personaId, userId);
+        store.delete(personaId);
     }
 
     private PersonaResponse mutate(final String userId, final String personaId, final long version,

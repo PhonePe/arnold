@@ -90,6 +90,25 @@ class ForgeCatalogServiceTest {
     }
 
     @Test
+    void testDescendants_shouldSkipLegacyProjectWithBrokenLineage_andIndexTheRest() {
+        final var root = new ForgeGroup("gitlab:gitlab_group:1", GITLAB, "GITLAB_GROUP", "1", "root", "root", null);
+        final var healthy = ForgeProject.observed(change(GITLAB, 1), null).resolved(new CatalogDetails("root/repo", false,
+                root.id(), List.of(root), List.of(), true), System.currentTimeMillis()).withAncestors(null);
+        final var broken = new ForgeProject("gitlab:99", GITLAB, "99", "gone/repo", false, "gitlab:gitlab_group:404",
+                List.of(), true, 1, 1, ForgeProject.Status.RESOLVED, 0, 0, null, null, 1, null);
+        save(broken);
+        save(healthy);
+        when(groups.get(root.id())).thenReturn(Optional.of(root));
+        when(groups.list()).thenReturn(List.of(root));
+        when(projects.getByRefId(root.id())).thenAnswer(call -> List.of(saved.get(healthy.id())));
+
+        assertEquals(List.of(root.id()), service.descendants(root.id()).get(0).ancestorKeys());
+        assertNull(saved.get(broken.id()).ancestorKeys());
+        service.descendants(root.id());
+        verify(projects, times(1)).list();
+    }
+
+    @Test
     void testObserve_shouldCoalesceByTargetAndPreserveResolvedPath_whenHistoryIsReplayed() {
         service.observe(change(GITLAB, 1));
         service.observe(change(GITLAB, 2));

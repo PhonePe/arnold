@@ -47,6 +47,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -214,6 +215,34 @@ class AnalysisServiceImplTest {
         assertEquals(service.preview(req, "owner"), assertThrows(ArnoldError.class,
                 () -> service.start(conditional, "owner")).getDetails().get("preview"));
         assertEquals(1, service.get("active").reviewPersonas().get(0).version());
+    }
+
+    @Test
+    void testStart_shouldReturnConfirmedRun_whenSelectionChangesAfterItStarted() {
+        trackChange("open");
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var service = service(store);
+        when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 1));
+        final var base = StartAnalysisRequest.builder().mergeRequestId(CHANGE_ID).personaIds(List.of("improve"))
+                .reviewPersonaIds(List.of("p")).build();
+        final var confirmed = StartAnalysisRequest.builder().mergeRequestId(CHANGE_ID).personaIds(List.of("improve"))
+                .reviewPersonaIds(List.of("p")).selectionDigest(service.preview(base, "owner").selectionDigest()).build();
+        final var state = StateInfo.of(ReviewState.ANALYSING, ReviewStateData.builder().analysisRunId("active").build());
+        when(stateMachine.currentState(CHANGE_ID)).thenReturn(Optional.of(state));
+        when(stateMachine.fire(eq(CHANGE_ID), org.mockito.ArgumentMatchers.<TransitionEvent<ReviewEvent, ReviewEventPayload>>any()))
+                .thenAnswer(call -> {
+                    final var invocation = (ReviewEventPayload.InvokeAnalysis) ((TransitionEvent<?, ?>) call.getArgument(1)).payload();
+                    when(store.get("active")).thenReturn(Optional.of(new AnalysisRun("active", CHANGE_ID, invocation.personaIds(),
+                            "owner", "running", Map.of(), null, null, invocation.reviewPersonas(),
+                            invocation.requestFingerprint(), 1L, 1L, null, invocation.personaSelection())));
+                    return state;
+                });
+        final var started = service.start(confirmed, "owner");
+
+        when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 2));
+        assertEquals(started, service.start(confirmed, "owner"));
+        org.mockito.Mockito.verify(stateMachine, org.mockito.Mockito.times(1)).fire(eq(CHANGE_ID), any());
+        org.mockito.Mockito.verify(store, org.mockito.Mockito.never()).list();
     }
 
     @Test

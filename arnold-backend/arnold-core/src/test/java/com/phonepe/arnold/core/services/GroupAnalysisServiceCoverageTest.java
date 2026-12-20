@@ -183,6 +183,8 @@ class GroupAnalysisServiceCoverageTest {
         when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 3));
         assertEquals(response.runId(), assertThrows(ArnoldError.class,
                 () -> service.start("owner", GROUP, req)).getDetails().get("runId"));
+        final var confirmed = new StartRequest(null, null, null, null, null, null, response.personaSelection().selectionDigest());
+        assertEquals(response.runId(), service.start("owner", GROUP, confirmed).runId());
         assertEquals(manifest, service.manifest(response.runId(), response.executionId()));
         verify(pipelines, times(1)).submit(any());
     }
