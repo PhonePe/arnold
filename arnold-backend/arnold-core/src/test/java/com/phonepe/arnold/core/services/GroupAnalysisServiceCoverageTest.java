@@ -157,7 +157,7 @@ class GroupAnalysisServiceCoverageTest {
         final var req = new StartRequest(null, null, null, null, null);
         final var runner = new RunnerConfiguration();
         config.setRunner(runner);
-        when(subscriptions.sources(eq("owner"), anyList())).thenReturn(Map.of(MR_1, Map.of("p", List.of("project")), MR_2, Map.of()));
+        when(subscriptions.sources(eq("owner"), anyList(), anyList())).thenReturn(Map.of(MR_1, Map.of("p", List.of("project")), MR_2, Map.of()));
         when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 1));
         assertThrows(ArnoldError.class, () -> service.start("owner", GROUP, req));
         verify(store, never()).create(any());
@@ -178,7 +178,7 @@ class GroupAnalysisServiceCoverageTest {
         assertTrue(manifest.reviewPersonas().isEmpty());
         assertEquals("instructions 2", manifest.memberReviewPersonas().get(MR_1).get(0).instructions());
         assertEquals(List.of(), manifest.memberReviewPersonas().get(MR_2));
-        when(subscriptions.sources(eq("owner"), anyList())).thenReturn(Map.of(MR_1, Map.of("p", List.of("renamed")), MR_2, Map.of()));
+        when(subscriptions.sources(eq("owner"), anyList(), anyList())).thenReturn(Map.of(MR_1, Map.of("p", List.of("renamed")), MR_2, Map.of()));
         assertEquals(response.runId(), service.start("owner", GROUP, req).runId());
         when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 3));
         assertEquals(response.runId(), assertThrows(ArnoldError.class,

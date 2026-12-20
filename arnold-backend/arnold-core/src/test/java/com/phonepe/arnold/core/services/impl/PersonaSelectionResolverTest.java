@@ -61,7 +61,7 @@ public class PersonaSelectionResolverTest {
         final var policies = Map.of("a", Map.of("x", List.of("project", "namespace"), "y", List.of("personal"),
                         "draft", List.of("project"), "deleted", List.of("project")),
                 "b", Map.of("y", List.of("personal")));
-        when(subscriptions.sources("u", records)).thenReturn(policies);
+        when(subscriptions.sources(eq("u"), eq(records), anyList())).thenReturn(policies);
         when(personas.get(eq("u"), anyString())).thenAnswer(call -> persona(call.getArgument(1), 1));
         when(personas.get("u", "draft")).thenReturn(new PersonaResponse("draft", "D", "", "private", null, null,
                 "u", null, PersonaStatus.DRAFT, false, 1, 0, 0));
@@ -87,29 +87,12 @@ public class PersonaSelectionResolverTest {
         config.setRunner(runner);
         assertTrue(resolver.compatible(selection));
 
-        when(subscriptions.sources("u", records)).thenReturn(Map.of("a", Map.of("x", List.of("renamed"),
+        when(subscriptions.sources(eq("u"), eq(records), anyList())).thenReturn(Map.of("a", Map.of("x", List.of("renamed"),
                 "y", List.of("personal")), "b", Map.of("y", List.of("personal"))));
         assertEquals(selection.selectionDigest(), resolver.resolve("u", records, true, List.of("y"), null).selection().selectionDigest());
         when(personas.get("u", "x")).thenReturn(persona("x", 2));
         assertNotEquals(selection.selectionDigest(), resolver.resolve("u", records, true, List.of("y"), null).selection().selectionDigest());
         assertEquals(1, resolved.definitions().get(0).version());
-    }
-
-    @Test
-    void testResolve_shouldFallBackToPersonalSubscriptions_whenCatalogIsUnavailable() {
-        final var records = List.of(change("a"));
-        when(subscriptions.sources("u", records)).thenThrow(ArnoldError.raise(ArnoldErrorCode.CATALOG_UNAVAILABLE).build());
-        when(subscriptions.personal("u")).thenReturn(List.of("y"));
-        when(personas.get(eq("u"), anyString())).thenAnswer(call -> persona(call.getArgument(1), 1));
-        final var selection = resolver.resolve("u", records, false, List.of("m"), null).selection();
-        assertEquals(List.of("m", "y"), selection.passes().get(0).effectiveIds());
-        assertEquals(List.of("personal"), selection.passes().get(0).reviewers().get(1).sources());
-        assertEquals(1, selection.warnings().size());
-        assertTrue(selection.violations().isEmpty());
-
-        doThrow(ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build()).when(subscriptions).sources("u", records);
-        assertEquals(ArnoldErrorCode.NOT_FOUND_ERROR, assertThrows(ArnoldError.class,
-                () -> resolver.resolve("u", records, false, null, null)).getErrorCode());
     }
 
     @Test
@@ -137,7 +120,7 @@ public class PersonaSelectionResolverTest {
         IntStream.range(0, 9).forEach(i -> automatic.put("p" + i, List.of("personal")));
         final var scopes = new HashMap<String, Map<String, List<String>>>();
         records.forEach(r -> scopes.put(r.id(), automatic));
-        when(subscriptions.sources("u", records)).thenReturn(scopes);
+        when(subscriptions.sources(eq("u"), eq(records), anyList())).thenReturn(scopes);
         when(personas.get(eq("u"), anyString())).thenAnswer(call -> persona(call.getArgument(1), 1));
         final var manual = List.of("m1", "m2", "m3");
         final var fits = resolver.resolve("u", records, true, manual, null).selection();

@@ -103,6 +103,27 @@ class PersonaSubscriptionServiceTest {
     }
 
     @Test
+    void testSources_shouldLimitCatalogFallbackToUnavailableRepository() {
+        final var unavailable = new ChangeRequestRecord("other", GITLAB, "18", "78", 1, "other-repo",
+                "title", "", "", "branch", "main", "sha", "open", "", false, 1L, List.of(), List.of(), List.of(), 1, 1);
+        final var changes = List.of(unavailable, change);
+        when(catalog.verified(unavailable, "alice")).thenThrow(ArnoldError.raise(ArnoldErrorCode.CATALOG_UNAVAILABLE).build());
+        service.editPersonal("alice", "personal-reviewer", true);
+        put(project.id(), List.of("project-reviewer"));
+        put(root.id(), List.of("namespace-reviewer"));
+        final var warnings = new ArrayList<String>();
+        final var sources = service.sources("alice", changes, warnings);
+        assertEquals(Map.of("personal-reviewer", List.of("personal")), sources.get(unavailable.id()));
+        assertEquals(Set.of("personal-reviewer", "project-reviewer", "namespace-reviewer"), sources.get(change.id()).keySet());
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).contains("gitlab:18"));
+
+        doThrow(ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build()).when(catalog).verified(unavailable, "alice");
+        assertEquals(ArnoldErrorCode.NOT_FOUND_ERROR, assertThrows(ArnoldError.class,
+                () -> service.sources("alice", changes, warnings)).getErrorCode());
+    }
+
+    @Test
     void testSources_shouldAttributeEveryOverlapAndDeduplicateReadsAndAuditEdits() {
         service.editShared("admin", project.id(), "security", true);
         service.editShared("admin", root.id(), "security", true);
@@ -110,7 +131,7 @@ class PersonaSubscriptionServiceTest {
         service.editPersonal("alice", "security", true);
         put(child.id(), List.of("another"));
         clearInvocations(store);
-        final var member = service.sources("alice", List.of(change, change)).get(change.id());
+        final var member = service.sources("alice", List.of(change, change), new ArrayList<>()).get(change.id());
         assertEquals(List.of("personal", "project: repo", "namespace: root"), member.get("security"));
         assertEquals(List.of("namespace: child"), member.get("another"));
         verify(store).get(root.id());

@@ -27,7 +27,7 @@ class GroupAnalysisRunDocumentTest {
     @Test
     void testGroupAnalysisRunDocument_shouldExposeComponents_whenBuilt() {
         final var document = new GroupAnalysisRunDocument("run-1", GroupAnalysisRunDocument.DOCUMENT_TYPE, "group-1",
-                "Payments", "completed", "alice", 2, List.of("security"), 3, 1, 1, 77L, 1_000, 4_000, 3_000, 120L,
+                "Payments", "completed", "alice", 2, List.of("security"), List.of("security@1"), 3, 1, 1, 77L, 1_000, 4_000, 3_000, 120L,
                 1, List.of("security"), List.of(), List.of("security"), List.of());
 
         assertEquals("group_analysis_run", document.type());

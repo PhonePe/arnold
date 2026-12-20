@@ -30,6 +30,7 @@ public record GroupAnalysisRunDocument(
         String invokedBy,
         int memberCount,
         List<String> reviewPersonaIds,
+        List<String> personaVersions,
         int findingCount,
         int postedFindings,
         int failedFindings,

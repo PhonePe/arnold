@@ -172,6 +172,7 @@ class ProjectionServiceImplCoverageTest {
                 new PersonaSelection.Pass("combined", List.of(common), 1, 12)), 3, 60, List.of(), 3);
         final var document = groupRun("completed", List.of(), List.of(), Map.of(), selection);
         assertEquals(List.of("api", "security"), document.reviewPersonaIds());
+        assertEquals(List.of("security@1", "api@2"), document.personaVersions());
         assertEquals(List.of("security"), document.combinedReviewPersonaIds());
         assertEquals(List.of(new GroupAnalysisRunDocument.MemberSelection(MR_ID, List.of("security"),
                 List.of("api", "security"))), document.memberSelections());

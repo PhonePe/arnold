@@ -61,11 +61,8 @@ public class PersonaSubscriptionService {
         return edit(PERSONAL + actor, actor, persona, add, () -> {});
     }
 
-    public Map<String, List<String>> sources(String userId, ChangeRequestRecord change) {
-        return sources(userId, List.of(change)).get(change.id());
-    }
-
-    public Map<String, Map<String, List<String>>> sources(String userId, List<ChangeRequestRecord> changes) {
+    public Map<String, Map<String, List<String>>> sources(String userId, List<ChangeRequestRecord> changes,
+                                                         List<String> warnings) {
         final var result = new LinkedHashMap<String, Map<String, List<String>>>();
         final var cache = new HashMap<String, List<String>>();
         final var repoSources = new HashMap<String, Map<String, List<String>>>();
@@ -76,9 +73,17 @@ public class PersonaSubscriptionService {
         for (final var change : changes.stream().sorted(newestFirst).toList()) {
             final var key = ForgeProject.observed(change, userId).id();
             result.put(change.id(), repoSources.computeIfAbsent(key, unused -> {
-                final var project = catalog.verified(change, userId);
                 final var sources = new LinkedHashMap<String, List<String>>();
                 append(sources, cache.computeIfAbsent(PERSONAL + userId, this::ids), "personal");
+                final ForgeProject project;
+                try {
+                    project = catalog.verified(change, userId);
+                } catch (ArnoldError error) {
+                    if (error.getErrorCode() != ArnoldErrorCode.CATALOG_UNAVAILABLE) throw error;
+                    warnings.add("Could not verify repository ancestry for " + key
+                            + ". Only personal subscriptions and manual picks apply to this repository.");
+                    return sources;
+                }
                 append(sources, cache.computeIfAbsent(key, this::ids), "project: " + project.path());
                 for (String ancestor : project.ancestorKeys()) {
                     final var scopeIds = cache.computeIfAbsent(ancestor, this::ids);
