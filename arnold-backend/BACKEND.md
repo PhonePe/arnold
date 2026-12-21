@@ -128,8 +128,9 @@ for an authorized lookup. It does not search unrelated users or copy credentials
 
 ### Built-in personas
 
-The persona catalog and analysis selection read only from Aerospike. Contributors can edit, publish and unpublish
-system personas, but cannot delete them.
+At startup Arnold inserts the four bundled personas into Aerospike by ID (`netra`, `hayai`, `kozo`, `shinrai`).
+Existing records are never overwritten or republished. The catalog and analysis selection read only from Aerospike.
+Contributors can edit, publish and unpublish system personas, but cannot delete them.
 
 ### Plugins
 
