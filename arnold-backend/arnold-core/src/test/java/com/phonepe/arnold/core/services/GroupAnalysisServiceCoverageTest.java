@@ -22,7 +22,6 @@ import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.analysis.GroupAnalysisRun;
 import com.phonepe.arnold.core.model.mergequeue.MergeRequestGroup;
-import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
 import com.phonepe.arnold.core.ArnoldCoreConfiguration;
 import com.phonepe.arnold.core.runner.RunnerConfiguration;
 import com.phonepe.arnold.core.services.impl.PersonaSelectionResolver;
@@ -270,7 +269,6 @@ class GroupAnalysisServiceCoverageTest {
     @Test
     void testStart_shouldPassPullRequestsForTokens_whenGroupIsOnGitHub() {
         stubLiveMembers(List.of("github:42:1", "github:42:2"));
-        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of());
         when(store.list()).thenReturn(List.of());
         doAnswer(call -> {
             saved.set(call.getArgument(0));
@@ -287,7 +285,6 @@ class GroupAnalysisServiceCoverageTest {
     @Test
     void testStart_shouldNotPassPullRequests_whenGroupIsOnGitLab() {
         stubLiveMembers();
-        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of());
         when(store.list()).thenReturn(List.of());
         doAnswer(call -> {
             saved.set(call.getArgument(0));
