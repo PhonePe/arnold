@@ -134,7 +134,7 @@ class CommentServiceImplTest {
     @Test
     void testList_shouldClassifyReviewSource() {
         final var persona = new PublishedComment("7", 7L, null, "d-7", 1L, "arnold-bot", "Leak", true, false, false,
-                "published", 1L, 2L, null, List.of(), new PersonaAttribution("run-1", "netra", 3));
+                "published", 1L, 2L, null, List.of(), new PersonaAttribution("run-1", "mamori", 3));
         final var general = new PublishedComment("8", 8L, null, "d-8", 1L, "arnold-bot", "Nit", true, false, false,
                 "published", 1L, 2L, null, List.of());
         final var human = new PublishedComment("9", 9L, null, "d-9", 2L, "reviewer", "Why?", true, false, false,
@@ -151,7 +151,7 @@ class CommentServiceImplTest {
                 11L, ReviewFeedbackDocument.builder().noteId(11L).acceptanceStatus(AcceptanceStatus.APPLIED).build()));
         when(analysisRunStore.get("run-1")).thenReturn(Optional.of(new AnalysisRun("run-1", "gitlab:10:12",
                 List.of("improve"), "user-1", "completed", Map.of(), null, null,
-                List.of(new ReviewPersonaSnapshot("netra", "Netra", "Check security.", 3),
+                List.of(new ReviewPersonaSnapshot("mamori", "Mamori", "Check security.", 3),
                         new ReviewPersonaSnapshot("shinrai", "Shinrai", "Check reliability.", 1)), null, 1L, 2L)));
 
         final var result = service.list(VersionControlProviderType.GITLAB, 10L, 12L, "user-1");
@@ -159,9 +159,9 @@ class CommentServiceImplTest {
         assertEquals(List.of(CommentResponse.SOURCE_PERSONA, CommentResponse.SOURCE_AI, CommentResponse.SOURCE_HUMAN,
                 CommentResponse.SOURCE_PERSONA, CommentResponse.SOURCE_HUMAN),
                 result.stream().map(CommentResponse::reviewSource).toList());
-        assertEquals("netra", result.get(0).personaId());
+        assertEquals("mamori", result.get(0).personaId());
         assertEquals(3L, result.get(0).personaVersion());
-        assertEquals("Netra", result.get(0).personaName());
+        assertEquals("Mamori", result.get(0).personaName());
         assertEquals("run-1", result.get(0).analysisRunId());
         assertEquals("Shinrai", result.get(3).personaName());
         assertNull(result.get(1).personaId());

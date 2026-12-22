@@ -83,23 +83,23 @@ class PersonaServiceImplCoverageTest {
     @Test
     void testList_shouldServeBuiltInsFromStoreFirst_whenMigrated() {
         when(store.list()).thenReturn(List.of(persona("custom", PersonaStatus.PUBLISHED, 1, 99, "owner"),
-                builtIn("netra", PersonaStatus.PUBLISHED)));
+                builtIn("mamori", PersonaStatus.PUBLISHED)));
 
         final var personas = service.list("user-1");
 
-        assertEquals(List.of("netra", "custom"), personas.stream().map(response -> response.id()).toList());
+        assertEquals(List.of("mamori", "custom"), personas.stream().map(response -> response.id()).toList());
         assertTrue(personas.get(0).systemOwned());
         assertEquals(List.of(SANJAY, TUSHAR), personas.get(0).contributorIds());
     }
 
     @Test
     void testManage_shouldLetContributorUnpublishButNeverDeleteBuiltIn() {
-        when(store.getWithVersion("netra")).thenReturn(
-                Optional.of(Versioned.of(builtIn("netra", PersonaStatus.PUBLISHED), 1L)));
+        when(store.getWithVersion("mamori")).thenReturn(
+                Optional.of(Versioned.of(builtIn("mamori", PersonaStatus.PUBLISHED), 1L)));
         when(store.getWithVersion("hayai")).thenReturn(
                 Optional.of(Versioned.of(builtIn("hayai", PersonaStatus.DRAFT), 1L)));
 
-        final var response = service.unpublish(TUSHAR, "netra", 1);
+        final var response = service.unpublish(TUSHAR, "mamori", 1);
 
         assertEquals(PersonaStatus.DRAFT, response.status());
         assertTrue(response.systemOwned());
@@ -173,11 +173,11 @@ class PersonaServiceImplCoverageTest {
         when(store.getWithVersion("p1")).thenReturn(
                 Optional.of(Versioned.of(persona("p1", PersonaStatus.DRAFT, 1, 1, "owner"), 1L)));
         when(store.getWithVersion("none")).thenReturn(Optional.empty());
-        when(store.getWithVersion("netra")).thenReturn(Optional.of(Versioned.of(new PersonaRecord("netra", "Netra",
+        when(store.getWithVersion("mamori")).thenReturn(Optional.of(Versioned.of(new PersonaRecord("mamori", "Mamori",
                 "Summary", "", POLICY, List.of(), SANJAY, List.of(SANJAY, TUSHAR), PersonaStatus.PUBLISHED, 1, 0, 0),
                 1L)));
 
-        assertCode(ArnoldErrorCode.FORBIDDEN_ERROR, () -> service.publish("user-1", "netra", 1));
+        assertCode(ArnoldErrorCode.FORBIDDEN_ERROR, () -> service.publish("user-1", "mamori", 1));
         assertCode(ArnoldErrorCode.NOT_FOUND_ERROR, () -> service.publish("user-1", "none", 1));
         assertCode(ArnoldErrorCode.FORBIDDEN_ERROR, () -> service.delete("intruder", "p1", 1));
     }
@@ -199,23 +199,23 @@ class PersonaServiceImplCoverageTest {
 
     @Test
     void testResolveForAnalysis_shouldSnapshotPersonas_whenIdsValid() {
-        when(store.get("netra")).thenReturn(Optional.of(builtIn("netra", PersonaStatus.PUBLISHED)));
+        when(store.get("mamori")).thenReturn(Optional.of(builtIn("mamori", PersonaStatus.PUBLISHED)));
         when(store.get("hayai")).thenReturn(Optional.of(builtIn("hayai", PersonaStatus.PUBLISHED)));
         assertTrue(service.resolveForAnalysis("user-1", null).isEmpty());
         assertTrue(service.resolveForAnalysis("user-1", List.of()).isEmpty());
 
-        final var snapshots = service.resolveForAnalysis("user-1", List.of("netra", "hayai"));
+        final var snapshots = service.resolveForAnalysis("user-1", List.of("mamori", "hayai"));
 
-        assertEquals(List.of("netra", "hayai"), snapshots.stream().map(snapshot -> snapshot.id()).toList());
+        assertEquals(List.of("mamori", "hayai"), snapshots.stream().map(snapshot -> snapshot.id()).toList());
         assertEquals(1, snapshots.get(0).version());
     }
 
     @Test
     void testResolveForAnalysis_shouldRejectDuplicatesAndMoreThanThree() {
         assertCode(ArnoldErrorCode.WRONG_INPUT_ERROR,
-                () -> service.resolveForAnalysis("user-1", List.of("netra", "netra")));
+                () -> service.resolveForAnalysis("user-1", List.of("mamori", "mamori")));
         assertCode(ArnoldErrorCode.WRONG_INPUT_ERROR,
-                () -> service.resolveForAnalysis("user-1", List.of("netra", "hayai", "kozo", "shinrai")));
+                () -> service.resolveForAnalysis("user-1", List.of("mamori", "hayai", "kozo", "shinrai")));
     }
 
     private ArnoldErrorCode createWith(final PersonaPolicy policy, final List<String> contributors) {
