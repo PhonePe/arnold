@@ -8,7 +8,8 @@ separate specialist sub-agent next to the general review, and its findings are l
 
 ## Built-in personas
 
-Arnold ships four *Arnold approved* personas. They cannot be edited.
+Arnold publishes four *Arnold approved* defaults on startup if their IDs are missing from storage. Existing
+personas with those IDs keep their configuration and publication status.
 
 | Persona | Focus | Guidance |
 |---|---|---|
