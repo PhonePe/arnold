@@ -20,6 +20,7 @@ import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
 import com.livetheoogway.crudstore.aerospike.NamespaceSet;
 import com.phonepe.arnold.core.config.AerospikeStorageConfiguration;
+import com.phonepe.arnold.core.config.CopilotConfiguration;
 import com.phonepe.arnold.core.guice.bindings.AerospikeSets;
 import com.phonepe.arnold.core.model.review.ReviewEvent;
 import com.phonepe.arnold.core.model.review.ReviewEventPayload;
@@ -200,15 +201,17 @@ public class DBModule extends AbstractModule {
     @Provides
     @Singleton
     @AerospikeSets.CopilotCredential
-    public NamespaceSet copilotCredentialSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
-        return storageConfiguration.copilotCredentialSet();
+    public NamespaceSet copilotCredentialSet(final @Config AerospikeStorageConfiguration storageConfiguration,
+                                             final @Config CopilotConfiguration copilot) {
+        return storageConfiguration.copilotCredentialSetOrDefault(copilot.getCredentialSet());
     }
 
     @Provides
     @Singleton
     @AerospikeSets.CopilotExecutionGrant
-    public NamespaceSet copilotExecutionGrantSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
-        return storageConfiguration.copilotExecutionGrantSet();
+    public NamespaceSet copilotExecutionGrantSet(final @Config AerospikeStorageConfiguration storageConfiguration,
+                                                 final @Config CopilotConfiguration copilot) {
+        return storageConfiguration.copilotExecutionGrantSetOrDefault(copilot.getCredentialSet());
     }
 
     /** Adapts the Aerospike-backed crud-store into the engine's version-CAS {@link StateStore}. */
