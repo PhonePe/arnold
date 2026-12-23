@@ -18,12 +18,15 @@ package com.phonepe.arnold.core.storage.aerospike;
 
 import com.aerospike.client.IAerospikeClient;
 import com.aerospike.client.policy.RecordExistsAction;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.livetheoogway.crudstore.aerospike.NamespaceSet;
+import com.livetheoogway.crudstore.aerospike.RecordDetails;
 import com.phonepe.arnold.core.guice.bindings.AerospikeSets;
 import com.phonepe.arnold.core.model.vcs.ForgeGroup;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import java.util.List;
 
 @Singleton
 public class AerospikeForgeGroupStore extends PolicyScopeStore<ForgeGroup> {
@@ -31,8 +34,18 @@ public class AerospikeForgeGroupStore extends PolicyScopeStore<ForgeGroup> {
     public AerospikeForgeGroupStore(IAerospikeClient client, @AerospikeSets.ForgeGroup NamespaceSet set,
                                     ObjectMapper mapper) {
         super(client, set, mapper,
-                ForgeGroup.class, false);
+                ForgeGroup.class, true);
         createPolicy.recordExistsAction = RecordExistsAction.REPLACE;
+    }
+
+    @Override
+    protected RecordDetails recordDetails(ForgeGroup group, List<String> ignored) throws JsonProcessingException {
+        return indexedRecord(group, group.namespace() && group.parentKey() != null
+                ? List.of(group.parentKey()) : List.of());
+    }
+
+    public List<ForgeGroup> legacyGroups() {
+        return unindexed();
     }
 
     @Override

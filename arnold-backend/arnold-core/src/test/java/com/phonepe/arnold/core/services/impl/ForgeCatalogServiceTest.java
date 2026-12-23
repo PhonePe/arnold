@@ -41,6 +41,8 @@ class ForgeCatalogServiceTest {
 
     ForgeCatalogServiceTest() {
         when(projects.list()).thenAnswer(call -> List.copyOf(saved.values()));
+        when(projects.legacyProjects()).thenAnswer(call ->
+                saved.values().stream().filter(p -> p.ancestorKeys() == null).toList());
         when(projects.getWithVersion(anyString())).thenAnswer(call ->
                 Optional.ofNullable(saved.get(call.getArgument(0))).map(p -> Versioned.of(p, 1L)));
         doAnswer(call -> save(call.getArgument(0))).when(projects).create(any());
@@ -57,18 +59,19 @@ class ForgeCatalogServiceTest {
         final var initial = change(GITHUB, 1);
         final var org = new ForgeGroup("github:github_org:2", GITHUB, "GITHUB_ORG", "2", "old", "old", null);
         when(groups.get(org.id())).thenReturn(Optional.of(org));
-        when(resolver.resolve(GITHUB, "17", "old/project", "alice")).thenReturn(
+        when(resolver.resolveAncestry(GITHUB, "17", "old/project", "alice")).thenReturn(
                 new CatalogDetails("old/project", false, org.id(), List.of(org), List.of(), true));
-        assertEquals(List.of(org.id()), service.verified(initial, "alice").ancestorKeys());
-        assertEquals(List.of(org.id()), service.verified(initial, "alice").ancestorKeys());
-        verify(resolver).resolve(GITHUB, "17", "old/project", "alice");
+        assertEquals(List.of(org.id()), service.verified(initial, "alice", new LinkedHashMap<>()).ancestorKeys());
+        assertEquals(List.of(org.id()), service.verified(initial, "alice", new LinkedHashMap<>()).ancestorKeys());
+        verify(resolver).resolveAncestry(GITHUB, "17", "old/project", "alice");
         final var moved = change(GITHUB, 2, "personal/project");
-        when(resolver.resolve(GITHUB, "17", "personal/project", "alice"))
+        when(resolver.resolveAncestry(GITHUB, "17", "personal/project", "alice"))
                 .thenThrow(new ForgeProjectResolver.Inaccessible())
                 .thenReturn(new CatalogDetails("personal/project", false, null, List.of(), List.of(), true));
         assertEquals(ArnoldErrorCode.CATALOG_UNAVAILABLE,
-                assertThrows(ArnoldError.class, () -> service.verified(moved, "alice")).getErrorCode());
-        assertTrue(service.verified(moved, "alice").ancestorKeys().isEmpty());
+                assertThrows(ArnoldError.class, () -> service.verified(moved, "alice", new LinkedHashMap<>())).getErrorCode());
+        assertThrows(ArnoldError.class, () -> service.verified(moved, "bob", new LinkedHashMap<>()));
+        verify(resolver).resolveAncestry(GITHUB, "17", "personal/project", "alice");
     }
 
     @Test
@@ -80,7 +83,7 @@ class ForgeCatalogServiceTest {
         final var repo = ForgeProject.observed(original, null).resolved(new CatalogDetails("old/sub/repo", false,
                 child.id(), List.of(child, old), List.of(), true), System.currentTimeMillis());
         save(repo);
-        when(groups.list()).thenReturn(List.of(old, moved, child));
+        when(groups.getByRefId(moved.id())).thenReturn(List.of(child));
         when(groups.get(child.id())).thenReturn(Optional.of(child));
         when(groups.get(moved.id())).thenReturn(Optional.of(moved));
         when(projects.getByRefId(child.id())).thenReturn(List.of(repo));
@@ -90,7 +93,7 @@ class ForgeCatalogServiceTest {
     }
 
     @Test
-    void testDescendants_shouldSkipLegacyProjectWithBrokenLineage_andIndexTheRest() {
+    void testDescendants_shouldReturnLegacyProjectsAcrossRepeatedEdits_evenWhenTheirLineageIsBroken() {
         final var root = new ForgeGroup("gitlab:gitlab_group:1", GITLAB, "GITLAB_GROUP", "1", "root", "root", null);
         final var healthy = ForgeProject.observed(change(GITLAB, 1), null).resolved(new CatalogDetails("root/repo", false,
                 root.id(), List.of(root), List.of(), true), System.currentTimeMillis()).withAncestors(null);
@@ -99,13 +102,12 @@ class ForgeCatalogServiceTest {
         save(broken);
         save(healthy);
         when(groups.get(root.id())).thenReturn(Optional.of(root));
-        when(groups.list()).thenReturn(List.of(root));
-        when(projects.getByRefId(root.id())).thenAnswer(call -> List.of(saved.get(healthy.id())));
-
-        assertEquals(List.of(root.id()), service.descendants(root.id()).get(0).ancestorKeys());
-        assertNull(saved.get(broken.id()).ancestorKeys());
-        service.descendants(root.id());
-        verify(projects, times(1)).list();
+        assertEquals(java.util.Set.of(healthy, broken), java.util.Set.copyOf(service.descendants(root.id())));
+        final var late = new ForgeProject("gitlab:101", GITLAB, "101", "root/late", false, root.id(),
+                List.of(), true, 1, 1, ForgeProject.Status.RESOLVED, 0, 0, null, null, 1, null);
+        save(late);
+        assertEquals(java.util.Set.of(healthy, broken, late), java.util.Set.copyOf(service.descendants(root.id())));
+        verify(projects, never()).list();
     }
 
     @Test

@@ -77,7 +77,7 @@ public class PersonaSubscriptionService {
                 append(sources, cache.computeIfAbsent(PERSONAL + userId, this::ids), "personal");
                 final ForgeProject project;
                 try {
-                    project = catalog.verified(change, userId);
+                    project = catalog.verified(change, userId, namespaces);
                 } catch (ArnoldError error) {
                     if (error.getErrorCode() != ArnoldErrorCode.CATALOG_UNAVAILABLE) throw error;
                     warnings.add("Could not verify repository ancestry for " + key
@@ -199,10 +199,10 @@ public class PersonaSubscriptionService {
     private List<String> edit(String key, String actor, String persona, boolean add, Runnable preflight) {
         for (int attempt = 0; attempt < 8; attempt++) {
             final var current = memberships.getWithVersion(key);
-            // The latest audit entry lives atomically on the scope; archive it before a subsequent edit replaces it.
-            if (!key.startsWith(PERSONAL)) current.ifPresent(v -> memberships.archiveEdit(v.value()));
             final var ids = current.map(v -> v.value().personaIds()).orElse(List.of());
             if (ids.contains(persona) == add) return ids;
+            // The latest audit entry lives atomically on the scope; archive it before a subsequent edit replaces it.
+            if (!key.startsWith(PERSONAL)) current.ifPresent(v -> memberships.archiveEdit(v.value()));
             final var next = new ArrayList<>(ids);
             if (add) {
                 if (!published(persona)) {
@@ -230,7 +230,11 @@ public class PersonaSubscriptionService {
                 throw possibleCreateRace;
             }
             if (!key.startsWith(PERSONAL)) {
-                memberships.archiveEdit(record);
+                try {
+                    memberships.archiveEdit(record);
+                } catch (RuntimeException error) {
+                    log.warn("Audit archive deferred for scope={} version={}", key, record.version(), error);
+                }
                 log.info("audit=persona_subscription action={} scope={} persona={} actor={} time={} version={}",
                         add ? "add" : "remove", key, persona, actor, record.updatedAt(), record.version());
             }

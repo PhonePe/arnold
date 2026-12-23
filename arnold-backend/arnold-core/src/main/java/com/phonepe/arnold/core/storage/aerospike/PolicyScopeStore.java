@@ -18,6 +18,8 @@ package com.phonepe.arnold.core.storage.aerospike;
 
 import com.aerospike.client.Bin;
 import com.aerospike.client.IAerospikeClient;
+import com.aerospike.client.exp.Exp;
+import com.aerospike.client.policy.ScanPolicy;
 import com.aerospike.client.query.Filter;
 import com.aerospike.client.query.IndexCollectionType;
 import com.aerospike.client.query.Statement;
@@ -43,11 +45,25 @@ abstract class PolicyScopeStore<T extends Id> extends AerospikeStore<T> {
 
     @Override
     public List<T> list() {
+        return scan(null);
+    }
+
+    List<T> scan(Exp filter) {
         // Historical catalog records can have only the digest, not a stored user key.
         final List<T> found = Collections.synchronizedList(new ArrayList<>());
-        client.scanAll(client.getScanPolicyDefault(), namespaceSet.namespace(), namespaceSet.set(),
+        final var policy = new ScanPolicy(client.getScanPolicyDefault());
+        if (filter != null) policy.filterExp = Exp.build(filter);
+        client.scanAll(policy, namespaceSet.namespace(), namespaceSet.set(),
                 (key, record) -> extractItemFromRecord(key.toString(), record).ifPresent(found::add), storeSetting.dataBin());
         return found;
+    }
+
+    List<T> unindexed() {
+        return scan(missingIndex());
+    }
+
+    Exp missingIndex() {
+        return Exp.not(Exp.binExists(storeSetting.refIdSetting().refIdBin()));
     }
 
     @Override

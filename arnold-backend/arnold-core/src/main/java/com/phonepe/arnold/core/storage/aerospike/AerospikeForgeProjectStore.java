@@ -17,7 +17,9 @@
 package com.phonepe.arnold.core.storage.aerospike;
 
 import com.aerospike.client.IAerospikeClient;
+import com.aerospike.client.exp.Exp;
 import com.aerospike.client.policy.RecordExistsAction;
+import com.aerospike.client.query.RegexFlag;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.livetheoogway.crudstore.aerospike.NamespaceSet;
@@ -40,7 +42,13 @@ public class AerospikeForgeProjectStore extends PolicyScopeStore<ForgeProject> {
 
     @Override
     protected RecordDetails recordDetails(ForgeProject project, List<String> ignored) throws JsonProcessingException {
-        return indexedRecord(project, project.ancestorKeys() == null ? List.of() : project.ancestorKeys());
+        return indexedRecord(project, project.ownerKey() == null ? List.of() : List.of(project.ownerKey()));
+    }
+
+    public List<ForgeProject> legacyProjects() {
+        // Old writers can replace the JSON without removing a reference bin written by a new replica.
+        return scan(Exp.not(Exp.regexCompare("\"ancestorKeys\"[[:space:]]*:[[:space:]]*\\[", RegexFlag.EXTENDED,
+                Exp.stringBin(storeSetting.dataBin()))));
     }
 
     @Override

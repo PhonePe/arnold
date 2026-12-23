@@ -74,7 +74,7 @@ class PersonaSubscriptionServiceTest {
         when(personas.get(anyString())).thenAnswer(c -> Optional.of(persona(c.getArgument(0), PersonaStatus.PUBLISHED)));
         when(projects.get(project.id())).thenReturn(Optional.of(project));
         when(catalog.verified(project.id(), "admin")).thenReturn(project);
-        when(catalog.verified(change, "alice")).thenReturn(project);
+        when(catalog.verified(eq(change), eq("alice"), anyMap())).thenReturn(project);
         when(groups.get(root.id())).thenReturn(Optional.of(root));
         when(groups.get(child.id())).thenReturn(Optional.of(child));
         when(catalog.lineage(root.id())).thenReturn(List.of(root));
@@ -107,7 +107,8 @@ class PersonaSubscriptionServiceTest {
         final var unavailable = new ChangeRequestRecord("other", GITLAB, "18", "78", 1, "other-repo",
                 "title", "", "", "branch", "main", "sha", "open", "", false, 1L, List.of(), List.of(), List.of(), 1, 1);
         final var changes = List.of(unavailable, change);
-        when(catalog.verified(unavailable, "alice")).thenThrow(ArnoldError.raise(ArnoldErrorCode.CATALOG_UNAVAILABLE).build());
+        when(catalog.verified(eq(unavailable), eq("alice"), anyMap()))
+                .thenThrow(ArnoldError.raise(ArnoldErrorCode.CATALOG_UNAVAILABLE).build());
         service.editPersonal("alice", "personal-reviewer", true);
         put(project.id(), List.of("project-reviewer"));
         put(root.id(), List.of("namespace-reviewer"));
@@ -118,7 +119,8 @@ class PersonaSubscriptionServiceTest {
         assertEquals(1, warnings.size());
         assertTrue(warnings.get(0).contains("gitlab:18"));
 
-        doThrow(ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build()).when(catalog).verified(unavailable, "alice");
+        doThrow(ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build()).when(catalog)
+                .verified(eq(unavailable), eq("alice"), anyMap());
         assertEquals(ArnoldErrorCode.NOT_FOUND_ERROR, assertThrows(ArnoldError.class,
                 () -> service.sources("alice", changes, warnings)).getErrorCode());
     }
@@ -143,6 +145,22 @@ class PersonaSubscriptionServiceTest {
         service.removeDeleted("security", "contributor");
         assertTrue(service.personal("alice").isEmpty());
         assertEquals(4, audit.size());
+        assertFalse(audit.get(project.id() + ":2").added());
+    }
+
+    @Test
+    void testSharedEditShouldReturnCommittedMembershipAndRecoverTheAuditBeforeOverwritingIt() {
+        doThrow(new IllegalStateException("archive unavailable")).doAnswer(c -> {
+            PersonaSubscription p = c.getArgument(0);
+            audit.put(p.id() + ":" + p.version(), p);
+            return null;
+        }).when(store).archiveEdit(any());
+        service.editShared("admin", project.id(), "security", true);
+        assertEquals(List.of("security"), saved.get(project.id()).personaIds());
+        assertTrue(audit.isEmpty());
+
+        service.editShared("admin", project.id(), "security", false);
+        assertTrue(audit.get(project.id() + ":1").added());
         assertFalse(audit.get(project.id() + ":2").added());
     }
 

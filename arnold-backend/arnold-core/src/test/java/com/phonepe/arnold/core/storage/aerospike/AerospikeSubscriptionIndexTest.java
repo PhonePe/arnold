@@ -48,7 +48,8 @@ class AerospikeSubscriptionIndexTest {
         for (final var refs : List.of(List.of("a", "b"), List.<String>of())) {
             final var scope = new PersonaSubscription("personal:user", refs, "user", 1, 1, "b", !refs.isEmpty());
             assertEquals(refs, subscriptions.recordDetails(scope, null).bins()[1].value.getObject());
-            assertEquals(refs, projects.recordDetails(legacy.withAncestors(refs), null).bins()[1].value.getObject());
+            assertEquals(legacy.ownerKey() == null ? List.of() : List.of(legacy.ownerKey()),
+                    projects.recordDetails(legacy.withAncestors(refs), null).bins()[1].value.getObject());
         }
         when(client.query(any(), any(Statement.class))).thenThrow(new AerospikeException("index unavailable"));
         assertThrows(AerospikeException.class, () -> projects.getByRefId("a"));

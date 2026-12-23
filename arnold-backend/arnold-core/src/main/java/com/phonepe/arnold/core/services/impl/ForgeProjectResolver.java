@@ -72,13 +72,23 @@ public class ForgeProjectResolver {
 
     public CatalogDetails resolve(final VersionControlProviderType provider, final String repositoryId,
                                   final String path, final String userId) {
+        return resolve(provider, repositoryId, path, userId, true);
+    }
+
+    public CatalogDetails resolveAncestry(final VersionControlProviderType provider, final String repositoryId,
+                                          final String path, final String userId) {
+        return resolve(provider, repositoryId, path, userId, false);
+    }
+
+    private CatalogDetails resolve(final VersionControlProviderType provider, final String repositoryId,
+                                   final String path, final String userId, final boolean includeTeams) {
         final long id = Long.parseLong(repositoryId);
         try {
             if (provider == GITHUB) {
                 if (!github.appConfigured() || !repoPath(path)) {
                     throw new Inaccessible();
                 }
-                return github(id, github.installationToken(path, id));
+                return github(id, github.installationToken(path, id), includeTeams);
             }
             final var gl = config.getGitlabConfiguration();
             if (gl == null) {
@@ -140,7 +150,7 @@ public class ForgeProjectResolver {
         }
     }
 
-    private CatalogDetails github(final long id, final String token) {
+    private CatalogDetails github(final long id, final String token, final boolean includeTeams) {
         final var client = github.client();
         final var repo = client.catalogRepository(id, token);
         verifyId(repo, id);
@@ -158,6 +168,9 @@ public class ForgeProjectResolver {
         }
         final var login = text(owner, "login");
         final var org = group(GITHUB, ORG, id(owner), login, login, null);
+        if (!includeTeams) {
+            return new CatalogDetails(path, archived, org.id(), List.of(org), List.of(), false);
+        }
         final var groups = new ArrayList<ForgeGroup>();
         groups.add(org);
         final var direct = new LinkedHashSet<String>();

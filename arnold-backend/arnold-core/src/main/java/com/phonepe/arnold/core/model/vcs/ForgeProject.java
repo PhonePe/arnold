@@ -78,4 +78,9 @@ public record ForgeProject(String id, VersionControlProviderType provider, Strin
         return new ForgeProject(id, provider, externalId, path, archived, ownerKey, teamKeys, teamsComplete,
                 observedRevision, resolvedAt, status, retryAt, failures, observedUserId, pathHint, observedAt, ancestors);
     }
+
+    public ForgeProject withTeamRetry(long when) {
+        return new ForgeProject(id, provider, externalId, path, archived, ownerKey, teamKeys, teamsComplete,
+                observedRevision, resolvedAt, status, when, failures, observedUserId, pathHint, observedAt, ancestorKeys);
+    }
 }
