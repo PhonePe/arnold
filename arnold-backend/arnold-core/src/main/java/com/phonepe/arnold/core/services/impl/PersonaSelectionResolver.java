@@ -46,7 +46,7 @@ public class PersonaSelectionResolver {
 
     public Resolved resolve(String user, List<ChangeRequestRecord> changes, boolean group,
                             List<String> manualIds, List<String> excludedIds) {
-        final var manual = manualIds == null ? List.<String>of() : List.copyOf(manualIds);
+        final var manual = normalizedIds(manualIds);
         final var limits = config.getPersonaSubscriptions();
         if (manual.size() > limits.getMaxManualPicks()) {
             throw ArnoldError.raise(ArnoldErrorCode.INVALID_PERSONA)
@@ -55,7 +55,9 @@ public class PersonaSelectionResolver {
         if (new HashSet<>(manual).size() != manual.size()) {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
         }
-        final var excluded = excludedIds == null ? List.<String>of() : excludedIds.stream().distinct().sorted().toList();
+        final var excluded = normalizedExclusions(excludedIds);
+        final var manualSet = Set.copyOf(manual);
+        final var excludedSet = Set.copyOf(excluded);
         final var warnings = new ArrayList<String>();
         final var memberships = subscriptions.sources(user, changes, warnings);
         final var scopes = new LinkedHashMap<String, Map<String, List<String>>>();
@@ -84,29 +86,34 @@ public class PersonaSelectionResolver {
         final var violations = new ArrayList<String>();
         scopes.forEach((passId, scope) -> {
             final var reviewers = new ArrayList<Reviewer>();
-            final var versions = new ArrayList<List<Object>>();
-            definitions.forEach((id, p) -> {
+            final var inputs = new ArrayList<List<Object>>();
+            final var candidates = new TreeSet<>(manual);
+            candidates.addAll(scope.keySet());
+            for (final var id : candidates) {
+                final var p = definitions.get(id);
+                if (p == null) continue;
                 final var sources = new ArrayList<String>();
-                if (manual.contains(id)) sources.add("manual");
+                if (manualSet.contains(id)) sources.add("manual");
                 if (p.status() == PersonaStatus.PUBLISHED) sources.addAll(scope.getOrDefault(id, List.of()));
-                if (sources.isEmpty()) return;
-                final var skipped = excluded.contains(id) && !manual.contains(id);
+                if (sources.isEmpty()) continue;
+                final var skipped = excludedSet.contains(id) && !manualSet.contains(id);
                 reviewers.add(new Reviewer(id, p.name(), p.version(), List.copyOf(sources), skipped));
+                inputs.add(List.of(id, p.version(), sources.stream().sorted().toList(), skipped));
                 if (!skipped) {
-                    versions.add(List.of(id, p.version()));
                     effective.putIfAbsent(id, new ReviewPersonaSnapshot(id, p.name(), p.instructions(), p.version()));
                 }
-            });
-            refs.put(passId, versions);
-            passes.add(new Pass(passId, reviewers, versions.size(), limits.getMaxPerPass()));
-            if (versions.size() > limits.getMaxPerPass()) violations.add(
-                    "%s has %d personas; limit %d.".formatted(passId, versions.size(), limits.getMaxPerPass()));
+            }
+            refs.put(passId, inputs);
+            final var count = (int) reviewers.stream().filter(reviewer -> !reviewer.excluded()).count();
+            passes.add(new Pass(passId, reviewers, count, limits.getMaxPerPass()));
+            if (count > limits.getMaxPerPass()) violations.add(
+                    "%s has %d personas; limit %d.".formatted(passId, count, limits.getMaxPerPass()));
         });
         final var total = passes.stream().mapToInt(Pass::count).sum();
         if (group && total > limits.getMaxGroupAssignments()) violations.add(
                 "%d specialist assignments; group limit %d.".formatted(total, limits.getMaxGroupAssignments()));
         if (!compatible(passes)) violations.add("The configured runner does not support this selection. Upgrade the runner or reduce the selection.");
-        final var selection = new PersonaSelection(manual, excluded, digest(refs), List.copyOf(passes), total,
+        final var selection = new PersonaSelection(manual, excluded, digest(List.of(manual, excluded, refs)), List.copyOf(passes), total,
                 group ? limits.getMaxGroupAssignments() : limits.getMaxPerPass(), List.copyOf(violations), limits.getMaxManualPicks(),
                 warnings);
         return new Resolved(selection, List.copyOf(effective.values()));
@@ -114,6 +121,14 @@ public class PersonaSelectionResolver {
 
     public boolean compatible(PersonaSelection selection) {
         return selection == null || compatible(selection.passes());
+    }
+
+    public static List<String> normalizedIds(List<String> ids) {
+        return ids == null ? List.of() : ids.stream().sorted().toList();
+    }
+
+    public static List<String> normalizedExclusions(List<String> ids) {
+        return normalizedIds(ids).stream().distinct().toList();
     }
 
     private boolean compatible(List<Pass> passes) {

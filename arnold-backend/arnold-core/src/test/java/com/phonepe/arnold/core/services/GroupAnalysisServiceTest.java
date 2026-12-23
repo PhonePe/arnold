@@ -204,7 +204,7 @@ class GroupAnalysisServiceTest {
                 com.phonepe.arnold.models.persona.PersonaStatus.PUBLISHED, false, 2, 0, 0));
         when(locks.acquireOrRenew(anyString(), anyString(), anyLong())).thenReturn(new LeaderElectionService.Leadership(true, "worker", Long.MAX_VALUE));
         when(pipelines.submit(anyMap())).thenReturn(77L);
-        when(store.list()).thenAnswer(call -> saved.get() == null ? List.of() : List.of(saved.get()));
+        when(store.getByRefId(group.id())).thenAnswer(call -> saved.get() == null ? List.of() : List.of(saved.get()));
         doAnswer(call -> { saved.set(call.getArgument(0)); return null; }).when(store).create(any(GroupAnalysisRun.class));
         when(store.getWithVersion(anyString())).thenAnswer(call -> Optional.of(com.livetheoogway.crudstore.core.Versioned.of(saved.get(), 1L)));
         doAnswer(call -> { saved.set(call.getArgument(0)); return null; }).when(store).checkAndUpdate(any(GroupAnalysisRun.class), anyLong());
@@ -257,23 +257,23 @@ class GroupAnalysisServiceTest {
         clearInvocations(personas);
 
         final var newer = saved.get().withId("newer-run").withResult(first.withRunId("newer-run"));
-        when(store.list()).thenAnswer(call -> List.of(saved.get(), newer));
+        when(store.getByRefId(group.id())).thenAnswer(call -> List.of(saved.get(), newer));
         clearInvocations(locks, pipelines, store);
         assertThrows(RuntimeException.class, () -> service.retry("owner", first.runId()));
         verify(pipelines, never()).submit(anyMap());
         verify(store, never()).checkAndUpdate(any(GroupAnalysisRun.class), any());
         final var order = inOrder(locks, store);
         order.verify(locks).acquireOrRenew(eq("group-analysis:group"), anyString(), eq(120_000L));
-        order.verify(store).list();
+        order.verify(store).getByRefId(group.id());
         order.verify(locks).release(eq("group-analysis:group"), anyString());
 
-        when(store.list()).thenAnswer(call -> List.of(saved.get()));
+        when(store.getByRefId(group.id())).thenAnswer(call -> List.of(saved.get()));
         when(locks.acquireOrRenew(anyString(), anyString(), anyLong()))
                 .thenReturn(new LeaderElectionService.Leadership(false, "other-worker", Long.MAX_VALUE));
         clearInvocations(locks, store);
         assertThrows(RuntimeException.class, () -> service.retry("owner", first.runId()));
         verify(pipelines, never()).submit(anyMap());
-        verify(store, never()).list();
+        verify(store, never()).getByRefId(anyString());
         verify(locks, never()).release(anyString(), anyString());
         when(locks.acquireOrRenew(anyString(), anyString(), anyLong()))
                 .thenReturn(new LeaderElectionService.Leadership(true, "worker", Long.MAX_VALUE));
@@ -282,7 +282,7 @@ class GroupAnalysisServiceTest {
         assertEquals("owner", retry.invokedBy());
         final var retryOrder = inOrder(locks, store, pipelines);
         retryOrder.verify(locks).acquireOrRenew(eq("group-analysis:group"), anyString(), eq(120_000L));
-        retryOrder.verify(store).list();
+        retryOrder.verify(store).getByRefId(group.id());
         retryOrder.verify(store).checkAndUpdate(argThat(run -> "queued".equals(run.result().runStatus())
                 && run.result().pipelineId() == null), any());
         retryOrder.verify(pipelines).submit(anyMap());

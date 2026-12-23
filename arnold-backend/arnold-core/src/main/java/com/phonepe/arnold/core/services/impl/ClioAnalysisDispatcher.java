@@ -88,10 +88,11 @@ public class ClioAnalysisDispatcher implements AnalysisDispatcher {
                 final var json = objectMapper.writeValueAsString(reviewPersonas);
                 if (json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
                         > config.getAnalysisConfiguration().getMaxInlinePersonaBytes()) {
-                    variables.put("REVIEW_PERSONA_REFS", personaRefs(reviewPersonas));
-                } else {
-                    variables.put("REVIEW_PERSONAS_JSON", json);
+                    throw ArnoldError.raise(ArnoldErrorCode.INVALID_PERSONA).context(Map.of("reason",
+                            "Review personas exceed the inline runner payload limit. Reduce the selection or configure FETCH delivery on a compatible runner."))
+                            .build();
                 }
+                variables.put("REVIEW_PERSONAS_JSON", json);
             } catch (JsonProcessingException error) {
                 throw new IllegalStateException("Could not serialize review personas", error);
             }

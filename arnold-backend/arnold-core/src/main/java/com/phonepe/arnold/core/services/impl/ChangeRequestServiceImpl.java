@@ -600,21 +600,8 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
     }
 
     private ChangeRequestRecord toRecord(final MergeRequestResponse mergeRequest) {
-        return new ChangeRequestRecord(mergeRequest.id(), providerOf(mergeRequest),
-                mergeRequest.repositoryId(), mergeRequest.providerId(), mergeRequest.number(),
-                mergeRequest.repositoryPath(), mergeRequest.title(), mergeRequest.description(), mergeRequest.webUrl(),
-                mergeRequest.sourceBranch(), mergeRequest.targetBranch(), mergeRequest.headSha(), mergeRequest.state(),
-                mergeRequest.mergeStatus(), mergeRequest.draft(), mergeRequest.authorId(), mergeRequest.authorName(),
-                mergeRequest.assigneeIds(), mergeRequest.assigneeNames(), mergeRequest.reviewerIds(),
-                mergeRequest.reviewerNames(), List.of(), mergeRequest.labels(), mergeRequest.createdAt(),
-                mergeRequest.mergedAt(), mergeRequest.closedAt(), mergeRequest.hasConflicts(),
-                mergeRequest.blockingDiscussionsResolved(), mergeRequest.providerUpdatedAt(),
-                mergeRequest.lastSyncedAt(), record(mergeRequest.id()).map(ChangeRequestRecord::projectArchived).orElse(false));
-    }
-
-    private static VersionControlProviderType providerOf(final MergeRequestResponse mergeRequest) {
-        return mergeRequest.provider() == null ? VersionControlProviderType.GITLAB
-                : VersionControlProviderType.valueOf(mergeRequest.provider().toUpperCase(java.util.Locale.ROOT));
+        return ChangeRequestRecord.fromResponse(mergeRequest,
+                record(mergeRequest.id()).map(ChangeRequestRecord::projectArchived).orElse(false));
     }
 
     private String reviewerState(final String state) {

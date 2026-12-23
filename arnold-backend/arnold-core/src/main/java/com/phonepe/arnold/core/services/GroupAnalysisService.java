@@ -65,8 +65,7 @@ public class GroupAnalysisService {
     private final ProjectionQueue projections;
 
     public PersonaSelection preview(final String userId, final String groupId, final StartRequest request) {
-        final var records = targets(group(groupId));
-        snapshot(userId, records);
+        final var records = liveTargets(userId, targets(group(groupId)));
         return resolve(userId, records, request).selection();
     }
 
@@ -76,13 +75,13 @@ public class GroupAnalysisService {
 
     public GroupAnalysisResponse start(final String userId, final String groupId, final StartRequest request) {
         final var group = group(groupId);
-        final var records = targets(group);
+        final var records = liveTargets(userId, targets(group));
         final var members = snapshot(userId, records);
         if (request.selectionDigest() != null) {
             // A resubmission of the confirmed preview returns its run even if subscriptions changed since it started.
-            final var confirmed = activeRun(groupId).filter(run -> run.result().personaSelection() != null
+            final var confirmed = indexedActiveRun(groupId).filter(run -> run.result().personaSelection() != null
                     && request.selectionDigest().equals(run.result().personaSelection().selectionDigest())
-                    && sameRequest(run, userId, request, members));
+                    && userId.equals(run.invokedBy()) && sameRequest(run, request, members));
             if (confirmed.isPresent()) return view(confirmed.get());
         }
         final var resolved = resolve(userId, records, request);
@@ -127,15 +126,19 @@ public class GroupAnalysisService {
                         .map(r -> Map.entry(r.id(), r.version())).toList()
                         .equals(run.reviewPersonas().stream().sorted(Comparator.comparing(Persona::id))
                                 .map(r -> Map.entry(r.id(), r.version())).toList()));
-        if (matches && sameRequest(run, user, request, members)) {
+        if (matches && (saved != null || user.equals(run.invokedBy())) && sameRequest(run, request, members)) {
             return view(run);
         }
         throw ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).details(Map.of("runId", run.id())).build();
     }
 
-    private boolean sameRequest(GroupAnalysisRun run, String user, StartRequest request, List<Member> members) {
+    private boolean sameRequest(GroupAnalysisRun run, StartRequest request, List<Member> members) {
         final var ctx = run.context();
-        return user.equals(run.invokedBy()) && Objects.equals(ctx.execution(), request.execution())
+        return Objects.equals(ctx.execution(), request.execution())
+                && PersonaSelectionResolver.normalizedIds(ctx.reviewPersonaIds())
+                        .equals(PersonaSelectionResolver.normalizedIds(request.reviewPersonaIds()))
+                && PersonaSelectionResolver.normalizedExclusions(ctx.excludedReviewPersonaIds())
+                        .equals(PersonaSelectionResolver.normalizedExclusions(request.excludedReviewPersonaIds()))
                 && Objects.equals(ctx.rfcUrl(), request.rfcUrl()) && Objects.equals(ctx.reviewContext(), request.reviewContext())
                 && Objects.equals(ctx.jiraTickets(), request.jiraTickets()) && sameRevisions(run.result().members(), members);
     }
@@ -343,7 +346,8 @@ public class GroupAnalysisService {
         final var group = groups.get(run.result().groupId());
         if (group.isEmpty() || !new HashSet<>(group.get().mergeRequestIds()).equals(run.result().members().stream()
                 .map(Member::mergeRequestId).collect(java.util.stream.Collectors.toSet()))) return true;
-        if (live) return !sameRevisions(run.result().members(), snapshot(run.invokedBy(), targets(group.get())));
+        if (live) return !sameRevisions(run.result().members(),
+                snapshot(run.invokedBy(), liveTargets(run.invokedBy(), targets(group.get()))));
         return run.result().members().stream().anyMatch(member -> changeRequests.record(member.mergeRequestId())
                 .map(current -> !member.headSha().equals(current.headSha())
                         || !member.targetBranch().equals(current.targetBranch()) || !current.isOpen()).orElse(true));
@@ -359,24 +363,31 @@ public class GroupAnalysisService {
         return records;
     }
 
-    private List<Member> snapshot(final String userId, final List<ChangeRequestRecord> records) {
+    private List<ChangeRequestRecord> liveTargets(final String userId, final List<ChangeRequestRecord> records) {
         return records.stream().map(stored -> {
             final var id = stored.id();
             final var mr = changeRequests.resolve(stored.provider(), stored.webUrl(), userId);
             require(id.equals(mr.id()), ArnoldErrorCode.CONFLICT_ERROR);
-            if (!"opened".equals(mr.state())) {
+            final var live = ChangeRequestRecord.fromResponse(mr, stored.projectArchived());
+            if (!live.isOpen()) {
                 throw ArnoldError.raise(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED).context(Map.of("reason",
                         "Group analysis requires open merge requests. %s!%d is %s."
                                 .formatted(mr.repositoryPath(), mr.number(), mr.state()))).build();
             }
+            return live;
+        }).toList();
+    }
+
+    private List<Member> snapshot(final String userId, final List<ChangeRequestRecord> records) {
+        return records.stream().map(mr -> {
             final var projectId = Long.parseLong(mr.repositoryId());
-            final var version = changeRequests.listDiffVersions(stored.provider(), projectId, mr.number(), userId).stream()
+            final var version = changeRequests.listDiffVersions(mr.provider(), projectId, mr.number(), userId).stream()
                     .filter(item -> Objects.equals(item.headSha(), mr.headSha()))
                     .max(Comparator.comparingLong(com.phonepe.arnold.models.mergerequest.MergeRequestDiffVersionResponse::id))
                     .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build());
             require(version.baseSha() != null && version.startSha() != null && version.headSha() != null,
                     ArnoldErrorCode.CONFLICT_ERROR);
-            return new Member(id, projectId, mr.number(), mr.repositoryPath(), mr.title(), mr.description(), mr.webUrl(),
+            return new Member(mr.id(), projectId, mr.number(), mr.repositoryPath(), mr.title(), mr.description(), mr.webUrl(),
                     mr.sourceBranch(), mr.targetBranch(), version.baseSha(), version.startSha(), version.headSha());
         }).toList();
     }
@@ -400,8 +411,13 @@ public class GroupAnalysisService {
     }
 
     private Optional<GroupAnalysisRun> activeRun(final String groupId) {
-        return store.list().stream()
-                .filter(run -> groupId.equals(run.result().groupId()) && active(run)).findFirst();
+        return indexedActiveRun(groupId)
+                .or(() -> store.recentLegacyRuns(EXECUTION_TIMEOUT).stream()
+                        .filter(run -> groupId.equals(run.result().groupId()) && active(run)).findFirst());
+    }
+
+    private Optional<GroupAnalysisRun> indexedActiveRun(final String groupId) {
+        return store.getByRefId(groupId).stream().filter(GroupAnalysisService::active).findFirst();
     }
 
     private static Map<String, MemberReview> mergedReviews(final GroupAnalysisRun current, final Update update,

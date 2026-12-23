@@ -83,13 +83,18 @@ public class AnalysisServiceImpl implements AnalysisService {
         this.changeRequests = changeRequests;
     }
 
-    private ChangeRequestRecord target(final StartAnalysisRequest request) {
+    private ChangeRequestRecord target(final StartAnalysisRequest request, final String userId) {
         if (!IMPROVE_PERSONAS.equals(request.getPersonaIds())) {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
         }
         final var changeRequestId = request.getMergeRequestId();
-        final var record = changeRequests.record(changeRequestId)
+        final var cached = changeRequests.record(changeRequestId)
                 .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
+        final var live = changeRequests.resolve(cached.provider(), cached.webUrl(), userId);
+        if (!changeRequestId.equals(live.id())) {
+            throw ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build();
+        }
+        final var record = ChangeRequestRecord.fromResponse(live, cached.projectArchived());
         if (!record.isOpen()) {
             throw analysisNotAllowed(record.state());
         }
@@ -102,12 +107,12 @@ public class AnalysisServiceImpl implements AnalysisService {
 
     @Override
     public PersonaSelection preview(final StartAnalysisRequest request, final String userId) {
-        return resolve(userId, request, target(request)).selection();
+        return resolve(userId, request, target(request, userId)).selection();
     }
 
     @Override
     public AnalysisResponse start(final StartAnalysisRequest request, final String userId) {
-        final var record = target(request);
+        final var record = target(request, userId);
         final var changeRequestId = request.getMergeRequestId();
         if (request.getSelectionDigest() != null) {
             // A resubmission of the confirmed preview returns its run even if subscriptions changed since it started.
@@ -142,6 +147,8 @@ public class AnalysisServiceImpl implements AnalysisService {
 
     private String fingerprint(StartAnalysisRequest request, String selectionDigest, ChangeRequestRecord record) {
         return personas.digest(java.util.Arrays.asList(request.getPersonaIds(), selectionDigest,
+                PersonaSelectionResolver.normalizedIds(request.getReviewPersonaIds()),
+                PersonaSelectionResolver.normalizedExclusions(request.getExcludedReviewPersonaIds()),
                 request.getRfcUrl(), request.getJiraTickets(), request.getReviewContext(), request.getExecution(),
                 record.headSha(), record.targetBranch()));
     }

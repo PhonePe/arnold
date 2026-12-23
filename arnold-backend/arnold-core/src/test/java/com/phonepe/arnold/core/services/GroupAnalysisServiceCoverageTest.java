@@ -127,6 +127,7 @@ class GroupAnalysisServiceCoverageTest {
             when(changeRequests.record(id)).thenReturn(Optional.of(stored));
             final var mr = mock(MergeRequestResponse.class);
             when(mr.id()).thenReturn(id);
+            when(mr.provider()).thenReturn(provider.name());
             when(mr.state()).thenReturn("opened");
             when(mr.repositoryId()).thenReturn("42");
             when(mr.number()).thenReturn(Long.parseLong(id.substring(id.lastIndexOf(':') + 1)));
@@ -162,13 +163,15 @@ class GroupAnalysisServiceCoverageTest {
         verify(store, never()).create(any());
         verifyNoInteractions(pipelines);
         runner.setSupportsResolvedPersonas(true);
+        clearInvocations(changeRequests);
         final var digest = service.preview("owner", GROUP, req).selectionDigest();
+        verify(changeRequests, never()).listDiffVersions(any(), anyLong(), anyLong(), anyString());
         final var conditional = new StartRequest(null, null, null, null, null, null, digest);
         when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 2));
         final var outdated = assertThrows(ArnoldError.class, () -> service.start("owner", GROUP, conditional));
         assertNotNull(outdated.getDetails().get("preview"));
         verifyNoInteractions(pipelines);
-        when(store.list()).thenAnswer(call -> saved.get() == null ? List.of() : List.of(saved.get()));
+        when(store.getByRefId(GROUP)).thenAnswer(call -> saved.get() == null ? List.of() : List.of(saved.get()));
         doAnswer(call -> { saved.set(call.getArgument(0)); return null; }).when(store).create(any(GroupAnalysisRun.class));
         final var response = service.start("owner", GROUP, req);
         assertEquals(1, response.personaSelection().assignments());
@@ -178,7 +181,8 @@ class GroupAnalysisServiceCoverageTest {
         assertEquals("instructions 2", manifest.memberReviewPersonas().get(MR_1).get(0).instructions());
         assertEquals(List.of(), manifest.memberReviewPersonas().get(MR_2));
         when(subscriptions.sources(eq("owner"), anyList(), anyList())).thenReturn(Map.of(MR_1, Map.of("p", List.of("renamed")), MR_2, Map.of()));
-        assertEquals(response.runId(), service.start("owner", GROUP, req).runId());
+        assertEquals(response.runId(), assertThrows(ArnoldError.class,
+                () -> service.start("owner", GROUP, req)).getDetails().get("runId"));
         when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 3));
         assertEquals(response.runId(), assertThrows(ArnoldError.class,
                 () -> service.start("owner", GROUP, req)).getDetails().get("runId"));
@@ -308,9 +312,10 @@ class GroupAnalysisServiceCoverageTest {
     @Test
     void testStart_shouldReuseActiveRun_whenSameContext() {
         stubLiveMembers();
-        final var existing = run("running", System.currentTimeMillis());
+        final var existing = run("running", System.currentTimeMillis())
+                .withContext(new StartRequest(null, null, null, List.of("p"), null));
         when(personas.get("owner", "p")).thenReturn(com.phonepe.arnold.core.services.impl.PersonaSelectionResolverTest.persona("p", 1));
-        when(store.list()).thenReturn(List.of(existing));
+        when(store.recentLegacyRuns(anyLong())).thenReturn(List.of(existing));
 
         final var response = service.start("owner", GROUP, new StartRequest(null, null, null, List.of("p"), null));
 
@@ -319,9 +324,33 @@ class GroupAnalysisServiceCoverageTest {
     }
 
     @Test
+    void testStartShouldReuseMatchingRunForAnotherAuthorizedUserButNotDifferentSelections() {
+        stubLiveMembers();
+        for (final var id : List.of(MR_1, MR_2)) {
+            final var provider = VersionControlProviderType.GITLAB;
+            final var live = changeRequests.resolve(provider, "url-" + id, "owner");
+            final var versions = changeRequests.listDiffVersions(provider, 42L, live.number(), "owner");
+            when(changeRequests.resolve(provider, "url-" + id, "member")).thenReturn(live);
+            when(changeRequests.listDiffVersions(provider, 42L, live.number(), "member")).thenReturn(versions);
+        }
+        when(store.getByRefId(GROUP)).thenAnswer(call -> saved.get() == null ? List.of() : List.of(saved.get()));
+        doAnswer(call -> { saved.set(call.getArgument(0)); return null; }).when(store).create(any(GroupAnalysisRun.class));
+        final var req = new StartRequest(null, null, null, null, null);
+        final var started = service.start("owner", GROUP, req);
+        final var confirmed = new StartRequest(null, null, null, null, null, null,
+                service.preview("member", GROUP, req).selectionDigest());
+        assertEquals(started.runId(), service.start("member", GROUP, confirmed).runId());
+
+        when(personas.get("member", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 1));
+        final var different = new StartRequest(null, null, null, List.of("p"), null);
+        assertEquals(ArnoldErrorCode.CONFLICT_ERROR, code(() -> service.start("member", GROUP, different)));
+        verify(store, times(1)).create(any(GroupAnalysisRun.class));
+    }
+
+    @Test
     void testStart_shouldRejectConflict_whenActiveRunHasDifferentContext() {
         stubLiveMembers();
-        when(store.list()).thenReturn(List.of(run("running", System.currentTimeMillis())));
+        when(store.getByRefId(GROUP)).thenReturn(List.of(run("running", System.currentTimeMillis())));
         final var other = new StartRequest(null, null, "different", null, null);
         assertEquals(ArnoldErrorCode.CONFLICT_ERROR, code(() -> service.start("owner", GROUP, other)));
         verify(locks).release(anyString(), anyString());
@@ -405,7 +434,7 @@ class GroupAnalysisServiceCoverageTest {
     void testRetry_shouldRejectWhenAnotherRunActive() {
         saved.set(run("failed", System.currentTimeMillis()));
         stubLiveMembers();
-        when(store.list()).thenReturn(List.of(run("running", System.currentTimeMillis())));
+        when(store.getByRefId(GROUP)).thenReturn(List.of(run("running", System.currentTimeMillis())));
         assertEquals(ArnoldErrorCode.CONFLICT_ERROR, code(() -> service.retry("owner", "run")));
     }
 

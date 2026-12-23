@@ -29,6 +29,7 @@ import java.util.List;
 @Builder
 @Jacksonized
 public class StartAnalysisRequest {
+    public static final int MAX_MANUAL_PERSONAS = 100;
     @javax.validation.Valid
     ExecutionOptions execution;
     @NotBlank
@@ -41,7 +42,7 @@ public class StartAnalysisRequest {
     List<@NotBlank @Size(max = 2048) String> jiraTickets;
     @Size(max = 4000)
     String reviewContext;
-    @Size(max = 100)
+    @Size(max = MAX_MANUAL_PERSONAS)
     List<@NotBlank String> reviewPersonaIds;
     @Size(max = 100)
     List<@NotBlank String> excludedReviewPersonaIds;

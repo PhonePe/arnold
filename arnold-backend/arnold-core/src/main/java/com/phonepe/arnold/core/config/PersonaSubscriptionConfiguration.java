@@ -16,12 +16,14 @@
 
 package com.phonepe.arnold.core.config;
 
+import com.phonepe.arnold.models.analysis.StartAnalysisRequest;
 import lombok.Data;
+import javax.validation.constraints.Max;
 import javax.validation.constraints.Min;
 
 @Data
 public class PersonaSubscriptionConfiguration {
-    @Min(0) private int maxManualPicks = 3;
+    @Min(0) @Max(StartAnalysisRequest.MAX_MANUAL_PERSONAS) private int maxManualPicks = 3;
     @Min(1) private int maxPerScope = 12;
     @Min(1) private int maxPerPass = 12;
     @Min(1) private int maxGroupAssignments = 60;

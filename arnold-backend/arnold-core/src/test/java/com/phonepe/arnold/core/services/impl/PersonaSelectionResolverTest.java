@@ -89,7 +89,7 @@ public class PersonaSelectionResolverTest {
 
         when(subscriptions.sources(eq("u"), eq(records), anyList())).thenReturn(Map.of("a", Map.of("x", List.of("renamed"),
                 "y", List.of("personal")), "b", Map.of("y", List.of("personal"))));
-        assertEquals(selection.selectionDigest(), resolver.resolve("u", records, true, List.of("y"), null).selection().selectionDigest());
+        assertNotEquals(selection.selectionDigest(), resolver.resolve("u", records, true, List.of("y"), null).selection().selectionDigest());
         when(personas.get("u", "x")).thenReturn(persona("x", 2));
         assertNotEquals(selection.selectionDigest(), resolver.resolve("u", records, true, List.of("y"), null).selection().selectionDigest());
         assertEquals(1, resolved.definitions().get(0).version());

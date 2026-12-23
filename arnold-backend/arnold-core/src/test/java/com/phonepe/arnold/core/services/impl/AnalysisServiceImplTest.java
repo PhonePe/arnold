@@ -24,6 +24,8 @@ import com.phonepe.arnold.core.model.review.ReviewEventPayload;
 import com.phonepe.arnold.core.model.review.ReviewState;
 import com.phonepe.arnold.core.model.review.ReviewStateData;
 import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
+import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
+import com.phonepe.arnold.models.mergerequest.MergeRequestResponse;
 import com.phonepe.arnold.core.review.analysis.AnalysisOrchestrator;
 import com.phonepe.arnold.core.services.ChangeRequestService;
 import com.phonepe.arnold.core.statemachine.GuardRejectedException;
@@ -76,8 +78,8 @@ class AnalysisServiceImplTest {
         final var service = service(store);
         assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", null, Outcome.NONE), service.status(CHANGE_ID));
 
-        final var record = trackChange("open");
-        when(record.headSha()).thenReturn("synced-head");
+        trackChange("open");
+        when(changes.record(CHANGE_ID).orElseThrow().headSha()).thenReturn("synced-head");
         assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", "synced-head", Outcome.NONE),
                 service.status(CHANGE_ID));
     }
@@ -85,8 +87,8 @@ class AnalysisServiceImplTest {
     @Test
     void statusShouldReportOutcomeIndependentlyOfReviewState() {
         final var store = mock(AerospikeAnalysisRunStore.class);
-        final var record = trackChange("open");
-        when(record.headSha()).thenReturn("synced-head");
+        trackChange("open");
+        when(changes.record(CHANGE_ID).orElseThrow().headSha()).thenReturn("synced-head");
         final var data = ReviewStateData.builder().analysisRunId("run").build();
         final var service = service(store);
 
@@ -126,6 +128,22 @@ class AnalysisServiceImplTest {
             assertTrue(error.getParsedMessage().contains(state));
         }
         verifyNoInteractions(stateMachine);
+    }
+
+    @Test
+    void previewAndStartShouldCheckLiveAccessBeforeLookingUpAnExistingRun() {
+        trackChange("open");
+        when(changes.resolve(VersionControlProviderType.GITHUB, "https://github.com/acme/repo/pull/12", "other"))
+                .thenThrow(ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var service = service(store);
+        final var request = StartAnalysisRequest.builder().mergeRequestId(CHANGE_ID).personaIds(List.of("improve"))
+                .selectionDigest("previous").build();
+        assertEquals(ArnoldErrorCode.NOT_FOUND_ERROR,
+                assertThrows(ArnoldError.class, () -> service.preview(request, "other")).getErrorCode());
+        assertEquals(ArnoldErrorCode.NOT_FOUND_ERROR,
+                assertThrows(ArnoldError.class, () -> service.start(request, "other")).getErrorCode());
+        verifyNoInteractions(store, stateMachine);
     }
 
     @Test
@@ -170,13 +188,18 @@ class AnalysisServiceImplTest {
         verifyNoInteractions(store);
     }
 
-    private ChangeRequestRecord trackChange(final String state) {
+    private MergeRequestResponse trackChange(final String state) {
         final var record = mock(ChangeRequestRecord.class);
-        when(record.id()).thenReturn(CHANGE_ID);
-        when(record.state()).thenReturn(state);
-        when(record.isOpen()).thenReturn("open".equals(state));
+        final var url = "https://github.com/acme/repo/pull/12";
+        when(record.provider()).thenReturn(VersionControlProviderType.GITHUB);
+        when(record.webUrl()).thenReturn(url);
         when(changes.record(CHANGE_ID)).thenReturn(Optional.of(record));
-        return record;
+        final var live = mock(MergeRequestResponse.class);
+        when(live.id()).thenReturn(CHANGE_ID);
+        when(live.state()).thenReturn(state);
+        when(live.provider()).thenReturn("GITHUB");
+        when(changes.resolve(VersionControlProviderType.GITHUB, url, "owner")).thenReturn(live);
+        return live;
     }
 
     private static StartAnalysisRequest request() {
