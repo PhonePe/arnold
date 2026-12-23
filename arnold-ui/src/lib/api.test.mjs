@@ -66,6 +66,20 @@ test('removing a direct subscription targets the selected scope, not an inherite
   ]);
 });
 
+test('group preview sends a legacy GitLab authorization error to reconnect only for GitLab', async () => {
+  for (const [provider, expectedEvents] of [['GITLAB', 2], ['GITHUB', 0]]) {
+    const events = [];
+    const context = vm.createContext({
+      Headers, Event, CustomEvent,
+      fetch: async () => Response.json({ errorCode: 2000 }, { status: 401 }),
+      window: { dispatchEvent: (event) => events.push(event.type) },
+    });
+    vm.runInContext(`${prelude}\n${source}`, context);
+    await assert.rejects(context.previewPersonas('group', {}, { provider }), (error) => error.status === 401);
+    assert.equal(events.length, expectedEvents);
+  }
+});
+
 test('group polling opts out of live verification without changing the normal detail URL', async () => {
   const requests = [];
   const context = vm.createContext({ Headers, fetch: async (url) => {

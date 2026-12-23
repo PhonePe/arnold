@@ -140,6 +140,7 @@ function AnalyzeContent() {
   // The backend analyses a group on one forge at a time.
   const unsupportedGroup = scope === 'group' && new Set(group?.members.map((member) => member.mergeRequest.provider)).size > 1;
   const targetId = selectedTarget?.id;
+  const targetProvider = scope === 'group' ? group?.members[0]?.mergeRequest.provider : mergeRequest?.provider;
   const targetIssue = analysisTargetBlocker(scope === 'group' ? group?.members : mergeRequest ? [{ mergeRequest }] : []);
   const targetReady = Boolean(selectedTarget && !targetIssue);
   const [runId, setRunId] = useState(initialRunId);
@@ -228,13 +229,15 @@ function AnalyzeContent() {
   useEffect(() => {
     if (!previewEnabled) return;
     const controller = new AbortController();
-    previewPersonas(scope === 'group' ? targetId : null, selectionBody, { signal: controller.signal }).then((selection) => {
+    previewPersonas(scope === 'group' ? targetId : null, selectionBody, {
+      signal: controller.signal, provider: targetProvider,
+    }).then((selection) => {
       if (!controller.signal.aborted) setPreviewState({ body: selectionBody, targetId, selection });
     }).catch((failure) => {
       if (!controller.signal.aborted) setPreviewState({ body: selectionBody, error: failure });
     });
     return () => controller.abort();
-  }, [scope, targetId, selectionBody, previewAttempt, previewEnabled]);
+  }, [scope, targetId, targetProvider, selectionBody, previewAttempt, previewEnabled]);
 
   // Keeps the in-progress form across reloads (e.g. after fixing the Copilot connection) for this tab only.
   const draftKey = `arnold:analyze-draft:${initialMergeRequestId || initialGroupId || 'new'}`;
@@ -295,14 +298,14 @@ function AnalyzeContent() {
     const { signal } = controller;
     (async () => {
       const result = await fetchMergeRequestGroups({ signal });
-      let nextGroups = result.groups;
-      // A deep-linked group may not be in the caller's own list (e.g. shared with them).
-      if (initialGroupId && !nextGroups.some((item) => item.id === initialGroupId)) {
-        nextGroups = [...nextGroups, await fetchMergeRequestGroup(initialGroupId, { signal })];
-      }
       if (signal.aborted) return;
-      setGroups(nextGroups);
+      setGroups(result.groups);
       setGroupError(null);
+      // A deep-linked group may not be in the caller's own list (e.g. shared with them).
+      if (initialGroupId && !result.groups.some((item) => item.id === initialGroupId)) {
+        const linked = await fetchMergeRequestGroup(initialGroupId, { signal });
+        if (!signal.aborted) setGroups((current) => current.some((item) => item.id === linked.id) ? current : [...current, linked]);
+      }
     })().catch((nextError) => !signal.aborted && setGroupError(nextError));
     return () => controller.abort();
   }, [scope, initialGroupId]);
@@ -485,12 +488,12 @@ function AnalyzeContent() {
         execution: { harness, model },
       };
       if (scope === 'group') {
-        const run = await startGroupAnalysis(groupId, request);
+        const run = await startGroupAnalysis(groupId, request, { provider: targetProvider });
         clearDraft();
         router.replace(groupStartHistoryHref(run, currentUser?.id));
         return;
       }
-      const nextAnalysis = await startAnalysis(request);
+      const nextAnalysis = await startAnalysis(request, { provider: targetProvider });
       setAnalysis(nextAnalysis);
       setRunId(nextAnalysis.runId);
       setStatus(['completed', 'failed'].includes(nextAnalysis.runStatus) ? 'completed' : 'polling');
@@ -706,7 +709,7 @@ function AnalyzeContent() {
             </div>
             {scope === 'group' ? <div className="grid gap-3">
               {!groups && !groupError ? <LoadingState label="Loading review groups" /> : null}
-              {groupError ? <ErrorState title="Could not load review groups" error={groupError} /> : null}
+              {groupError ? <ErrorState title={groups ? 'Could not open linked group' : 'Could not load review groups'} error={groupError} /> : null}
               {groups ? <select aria-label="Review group" className="h-10 border border-border-2 bg-surface-2 px-3 text-sm text-fg" value={groupId} onChange={(event) => { setGroupId(event.target.value); setReusedRunId(null); }}><option value="">Select a group</option>{groups.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.members.length} MRs</option>)}</select> : null}
               {groups?.length === 0 ? <p className="text-sm text-muted">No review groups yet. Create one below.</p> : null}
               {groups ? composerOpen ? <GroupComposer onClose={() => setComposerOpen(false)} onCreated={(result) => {
