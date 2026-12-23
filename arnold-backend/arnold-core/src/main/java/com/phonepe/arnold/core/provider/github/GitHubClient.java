@@ -49,6 +49,9 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -66,6 +69,7 @@ import java.util.regex.Pattern;
 @Slf4j
 public class GitHubClient {
 
+    static final String RETRY_AT_MILLIS = "retryAtMillis";
     private static final MediaType JSON = MediaType.get("application/json");
     private static final String API_VERSION = "2022-11-28";
     private static final int MAX_PAGES = 100;
@@ -731,8 +735,7 @@ public class GitHubClient {
     private Response execute(final Request request) throws IOException {
         for (var attempt = 0; ; attempt++) {
             final var response = http.newCall(request).execute();
-            final var retryable = response.code() >= 500 || response.code() == 429
-                    || response.code() == 403 && "0".equals(response.header("X-RateLimit-Remaining"));
+            final var retryable = response.code() >= 500;
             if (!retryable || attempt == 2) {
                 ensureSuccess(response);
                 return response;
@@ -747,20 +750,55 @@ public class GitHubClient {
         }
     }
 
-    private static void ensureSuccess(final Response response) throws IOException {
+    private void ensureSuccess(final Response response) throws IOException {
         if (response.isSuccessful()) {
             return;
         }
         final var code = response.code();
         final var body = response.body() == null ? "" : response.body().string();
-        final var rateLimited = code == 429 || code == 403 && ("0".equals(response.header("X-RateLimit-Remaining"))
+        final var exhausted = "0".equals(response.header("X-RateLimit-Remaining"));
+        final var rateLimited = code == 429 || code == 403 && (exhausted
                 || response.header("Retry-After") != null || body.toLowerCase(Locale.ROOT).contains("secondary rate limit"));
+        final var context = new LinkedHashMap<String, Object>();
+        context.put("httpStatus", code);
+        context.put("rateLimited", rateLimited);
+        if (rateLimited) {
+            long retryAt = retryAfter(response.header("Retry-After"));
+            final var reset = response.header("X-RateLimit-Reset");
+            if (exhausted && reset != null) {
+                try {
+                    retryAt = Math.max(retryAt, Math.multiplyExact(Long.parseLong(reset), 1000));
+                } catch (NumberFormatException | ArithmeticException ignored) {
+                    // Fall back to Retry-After or the caller's backoff.
+                }
+            }
+            if (retryAt > clock.millis()) {
+                context.put(RETRY_AT_MILLIS, retryAt);
+            }
+        }
         response.close();
         final var message = "GitHub request failed with HTTP " + code + (body.isBlank() ? "" : ": "
                 + body.substring(0, Math.min(body.length(), 500)));
         throw ArnoldError.raise(code == 401 ? ArnoldErrorCode.AUTH_ERROR
                         : code == 404 ? ArnoldErrorCode.NOT_FOUND_ERROR : ArnoldErrorCode.CLIENT_FAILURE)
-                .context(Map.of("httpStatus", code, "rateLimited", rateLimited)).message(message).build();
+                .context(context).message(message).build();
+    }
+
+    private long retryAfter(final String value) {
+        if (value == null) {
+            return 0;
+        }
+        try {
+            return Math.addExact(clock.millis(), Math.multiplyExact(Long.parseLong(value), 1000));
+        } catch (NumberFormatException ignored) {
+            try {
+                return ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli();
+            } catch (DateTimeParseException ignoredDate) {
+                return 0;
+            }
+        } catch (ArithmeticException ignored) {
+            return 0;
+        }
     }
 
     private static RuntimeException failure(final IOException e) {

@@ -46,6 +46,9 @@ public class ManagedForgeCatalogWorker implements Managed {
     private static final int PARTITIONS = PartitionFilter.all().getCount();
     private static final int RANGE = 32;
     private static final long SCAN_LEASE_MS = TimeUnit.MINUTES.toMillis(2);
+    private static final int PENDING_PAGE_SIZE = 100;
+    private static final int MAX_PENDING_PAGES = 20;
+    private static final long PENDING_BUDGET = TimeUnit.SECONDS.toNanos(2);
 
     private final boolean backfillEnabled;
     private final boolean useAssociatedUser;
@@ -58,6 +61,7 @@ public class ManagedForgeCatalogWorker implements Managed {
     private ScheduledExecutorService executor;
     private boolean complete;
     private long scanLeaseUntil;
+    private PartitionFilter pendingCursor = PartitionFilter.all();
 
     @Inject
     public ManagedForgeCatalogWorker(final ArnoldCoreConfiguration config, final AerospikeChangeRequestStore changes,
@@ -101,7 +105,16 @@ public class ManagedForgeCatalogWorker implements Managed {
     void enrich() {
         if (election.acquireOrRenew(ENRICH, node, TimeUnit.MINUTES.toMillis(10)).leader()) {
             try {
-                changes.processCatalogPending(100, this::observe);
+                final long started = System.nanoTime();
+                for (int page = 0; page < MAX_PENDING_PAGES; page++) {
+                    if (changes.processCatalogPending(PENDING_PAGE_SIZE, pendingCursor, this::observe)) {
+                        pendingCursor = PartitionFilter.all();
+                        break;
+                    }
+                    if (System.nanoTime() - started >= PENDING_BUDGET || Thread.currentThread().isInterrupted()) {
+                        break;
+                    }
+                }
             } finally {
                 catalog.enrichPending();
             }
@@ -143,15 +156,11 @@ public class ManagedForgeCatalogWorker implements Managed {
     }
 
     private void observe(final ChangeRequestRecord change) {
-        if (change.catalogUserId() != null) {
-            catalog.observe(change, change.catalogUserId());
-            return;
-        }
-        if (useAssociatedUser && change.provider() == VersionControlProviderType.GITLAB) {
-            final var user = associations.findByMergeRequest(change.id()).stream().map(UserChangeRequest::userId)
-                    .filter(id -> id != null && !id.isBlank()).findFirst();
-            if (user.isPresent()) {
-                catalog.observe(change, user.get());
+        if (change.catalogUserIds().isEmpty() && useAssociatedUser && change.provider() == VersionControlProviderType.GITLAB) {
+            final var users = associations.findByMergeRequest(change.id()).stream().map(UserChangeRequest::userId)
+                    .filter(id -> id != null && !id.isBlank()).distinct().toList();
+            if (!users.isEmpty()) {
+                catalog.observeWithUsers(change, users);
                 return;
             }
         }

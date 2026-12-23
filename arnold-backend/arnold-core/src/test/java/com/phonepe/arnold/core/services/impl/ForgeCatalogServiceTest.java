@@ -61,15 +61,15 @@ class ForgeCatalogServiceTest {
         verifyNoInteractions(resolver);
         final var owner = new ForgeGroup("gitlab:gitlab_group:8", GITLAB, "GITLAB_GROUP", "8",
                 "new", "new", null);
-        when(resolver.resolve(GITLAB, "17", "old/project", null)).thenReturn(
+        when(resolver.resolveWithUsers(GITLAB, "17", "old/project", List.of())).thenReturn(
                 new CatalogDetails("new/project", true, owner.id(), List.of(owner), List.of(), true));
-        when(resolver.resolve(GITHUB, "17", "old/project", null)).thenThrow(
+        when(resolver.resolveWithUsers(GITHUB, "17", "old/project", List.of())).thenThrow(
                 ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
         service.enrichPending();
         service.observe(change(GITLAB, 1));
         service.enrichPending();
         verify(groups).create(owner);
-        verify(resolver, times(1)).resolve(GITLAB, "17", "old/project", null);
+        verify(resolver, times(1)).resolveWithUsers(GITLAB, "17", "old/project", List.of());
         assertEquals("new/project", saved.get("gitlab:17").path());
         assertEquals(owner.id(), saved.get("gitlab:17").ownerKey());
         assertEquals(ForgeProject.Status.INACCESSIBLE, saved.get("github:17").status());
@@ -78,11 +78,11 @@ class ForgeCatalogServiceTest {
     @Test
     void testObserve_shouldRetryInaccessibleProject_whenConnectedUserProvidesAccess() {
         service.observe(change(GITLAB, 1));
-        when(resolver.resolve(GITLAB, "17", "old/project", null)).thenThrow(
+        when(resolver.resolveWithUsers(GITLAB, "17", "old/project", List.of())).thenThrow(
                 ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
         service.enrichPending();
-        service.observe(change(GITLAB, 1), "connected-user");
-        when(resolver.resolve(GITLAB, "17", "old/project", "connected-user")).thenReturn(
+        service.observe(change(GITLAB, 1).withCatalogUserId("connected-user"));
+        when(resolver.resolveWithUsers(GITLAB, "17", "old/project", List.of("connected-user"))).thenReturn(
                 new CatalogDetails("person/repo", false, null, List.of(), List.of(), true));
         service.enrichPending();
         assertEquals(ForgeProject.Status.RESOLVED, saved.get("gitlab:17").status());
@@ -91,25 +91,28 @@ class ForgeCatalogServiceTest {
 
     @Test
     void testObserve_shouldVerifyNewPathAndKeepIdentity_whenGithubRepositoryMoves() {
-        final var initial = change(GITHUB, 1);
+        final var initial = change(GITHUB, 50, "old/project");
         service.observe(initial);
-        when(resolver.resolve(GITHUB, "17", "old/project", null)).thenReturn(
+        when(resolver.resolveWithUsers(GITHUB, "17", "old/project", List.of())).thenReturn(
                 new CatalogDetails("old/project", false, "old-org", List.of(), List.of("old-team"), true));
         service.enrichPending();
         final var key = "github:17";
+        service.observe(change(GITHUB, 51, "old/project"));
+        verify(projects, times(1)).checkAndUpdate(any(), anyLong()); // Only the resolution wrote.
         final var moved = change(GITHUB, 2, "new/project");
         service.observe(moved);
         service.observe(initial);
         assertEquals("old/project", saved.get(key).path());
         assertEquals("old-org", saved.get(key).ownerKey());
         assertEquals(ForgeProject.Status.PENDING, saved.get(key).status());
-        when(resolver.resolve(GITHUB, "17", "new/project", null)).thenThrow(new ForgeProjectResolver.Inaccessible());
+        when(resolver.resolveWithUsers(GITHUB, "17", "new/project", List.of()))
+                .thenThrow(new ForgeProjectResolver.Inaccessible());
         service.enrichPending();
         assertEquals(ForgeProject.Status.INACCESSIBLE, saved.get(key).status());
         assertEquals("old/project", saved.get(key).path());
 
         service.observe(change(GITHUB, 3, "final/project"));
-        when(resolver.resolve(GITHUB, "17", "final/project", null)).thenReturn(
+        when(resolver.resolveWithUsers(GITHUB, "17", "final/project", List.of())).thenReturn(
                 new CatalogDetails("final/project", false, "final-org", List.of(), List.of(), false));
         service.enrichPending();
         assertEquals(1, saved.size());
@@ -121,7 +124,7 @@ class ForgeCatalogServiceTest {
 
     @Test
     void testResolved_shouldKeepPreviouslySeenTeams_whenRefreshHasLimitedVisibility() {
-        final var seed = ForgeProject.observed(change(GITHUB, 1), null);
+        final var seed = ForgeProject.observed(change(GITHUB, 1), List.of());
         final var known = seed.resolved(new CatalogDetails("org/repo", false, "org", List.of(),
                 List.of("one", "two"), true), 1);
         final var partial = known.resolved(new CatalogDetails("org/repo", false, "org", List.of(),
@@ -139,6 +142,6 @@ class ForgeCatalogServiceTest {
     private static ChangeRequestRecord change(VersionControlProviderType provider, int number, String path) {
         return new ChangeRequestRecord(ChangeRequestRecord.key(provider, "17", number), provider, "17", "77",
                 number, path, "title", "", "", "branch", "main", "sha", "merged", "", false, 1L,
-                List.of(), List.of(), List.of(), number, 100);
+                List.of(), List.of(), List.of(), number, "old/project".equals(path) ? 100 : 100 + number);
     }
 }
