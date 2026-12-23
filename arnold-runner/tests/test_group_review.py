@@ -223,6 +223,14 @@ def test_member_credentials_do_not_fall_back_to_gitlab_for_github(monkeypatch):
         pytest.fail("No token was issued for this repository")
 
 
+def test_member_credentials_reject_mismatched_forge_before_releasing_any_token():
+    member = {**github_members()[0], "webUrl": "https://gitlab.example/team/repo"}
+    cb = Mock()
+    with pytest.raises(ValueError, match="forge or URL"), group.member_credentials(member, "gitlab", cb):
+        pytest.fail("The member URL does not match its forge")
+    cb.github_token.assert_not_called()
+
+
 def test_member_mr_connects_with_the_member_repository_token(monkeypatch):
     monkeypatch.delenv("SCM_GITHUB_TOKEN", raising=False)
     cb = Mock()

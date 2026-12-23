@@ -349,7 +349,12 @@ class MissingCredentials(RuntimeError):
 
 @contextmanager
 def member_credentials(member, gitlab_token, callback):
-    if not scm.is_github(member["webUrl"]):
+    forge = member["mergeRequestId"].split(":", 1)[0]
+    parsed = urlparse(member["webUrl"])
+    if (forge not in {"github", "gitlab"} or parsed.scheme != "https" or not parsed.hostname
+            or parsed.username or parsed.password or (forge == "github") != scm.is_github(member["webUrl"])):
+        raise ValueError("Invalid group member forge or URL")
+    if forge == "gitlab":
         if not gitlab_token:
             raise MissingCredentials("Set GITLAB_ACCESS_TOKEN on the group review runner.")
         yield gitlab_token
@@ -379,10 +384,8 @@ def comment_url(member, note_id, web_url=None):
 
 
 def member_mr(member, token, callback):
-    parsed = urlparse(member["webUrl"])
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("Invalid member merge request URL")
     with member_credentials(member, token, callback) as credential:
+        parsed = urlparse(member["webUrl"])
         client = scm.connect(f"{parsed.scheme}://{parsed.netloc}", private_token=credential, timeout=60)
         return client.projects.get(member["projectId"]).mergerequests.get(member["iid"])
 
