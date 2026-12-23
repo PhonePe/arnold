@@ -105,16 +105,19 @@ public class PersonaMetricsService {
         final var manual = term("manualReviewPersonaIds.keyword", personaId);
         final var legacy = BoolQuery.builder().filterClauses(List.of(selected))
                 .mustNot(FieldExistsQuery.builder().field("personaSourceVersion").build()).build();
-        runFilters.put("manualRuns", BoolQuery.builder().shouldClauses(List.of(manual, legacy)).minimumMatch("1").build());
-        runFilters.put("automaticRuns", term("automaticReviewPersonaIds.keyword", personaId));
+        final var sourceFilters = Map.of(
+                "manualRuns", BoolQuery.builder().shouldClauses(List.of(manual, legacy)).minimumMatch("1").build(),
+                "automaticRuns", term("automaticReviewPersonaIds.keyword", personaId));
         runFilters.put(FINDINGS, BoolQuery.builder().filterClauses(List.of(
                 term(TYPE_FIELD, AnalysisFindingDocument.DOCUMENT_TYPE), term(PERSONA_ID_FIELD, personaId))).build());
-        final var runs = buckets(search(SearchIndexReferences.ANALYSIS_RUNS,
+        final var runSearch = search(SearchIndexReferences.ANALYSIS_RUNS,
                 range(CREATED_AT, range), new TypeReference<AnalysisRunDocument>() { }, List.of(),
                 List.<Aggregator>of(FiltersAggregator.builder().name(RUNS).filters(runFilters).subAggregators(List.of(
                         terms(VERSIONS, "personaVersions.keyword"), terms("findingVersions", "personaVersion"),
                         terms(STATUS, "publicationStatus.keyword"), weeks(weeks, range[1], CREATED_AT, null)))
-                        .build()), 0, 0), RUNS);
+                        .build(), FiltersAggregator.builder().name("sources").filters(sourceFilters).build()), 0, 0);
+        final var runs = buckets(runSearch, RUNS);
+        final var sources = buckets(runSearch, "sources");
 
         final var feedback = buckets(search(INDEX_REFERENCE, feedbackQuery(range),
                 new TypeReference<ReviewFeedbackDocument>() { }, List.of(), List.<Aggregator>of(
@@ -153,7 +156,7 @@ public class PersonaMetricsService {
                         rate(count(resolved), count(resolvable))),
                 weekly(weeks, sub(findingsBucket, WEEKS), sub(feedback, WEEKS)),
                 versions(personaId, runs.get(RUNS), findingsBucket, feedback),
-                count(runs.get("manualRuns")), count(runs.get("automaticRuns")));
+                count(sources.get("manualRuns")), count(sources.get("automaticRuns")));
     }
 
     public PersonaMetricsSummaryResponse summary(final Long from, final Long to) {
