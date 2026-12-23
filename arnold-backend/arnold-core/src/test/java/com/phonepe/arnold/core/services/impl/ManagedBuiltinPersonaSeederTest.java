@@ -86,7 +86,7 @@ class ManagedBuiltinPersonaSeederTest {
         final var service = new PersonaServiceImpl(store, mock(PersonaSubscriptionService.class));
         final var catalog = service.list("reader");
         assertEquals(4, catalog.size());
-        assertEquals(Set.of("netra", "hayai", "kozo", "shinrai"),
+        assertEquals(Set.of("mamori", "hayai", "kozo", "shinrai"),
                 Set.copyOf(catalog.stream().map(PersonaResponse::id).toList()));
         assertTrue(catalog.stream().allMatch(persona -> persona.systemOwned() && persona.version() == 1));
         final var reviewer = service.get("reader", "hayai");
@@ -95,11 +95,11 @@ class ManagedBuiltinPersonaSeederTest {
 
     @Test
     void testStart_shouldKeepExistingRecordAndFillMissingIds_whenRetried() {
-        final var existing = new PersonaRecord("netra", "Internal Netra", "Internal", "Custom guidance",
+        final var existing = new PersonaRecord("mamori", "Internal Mamori", "Internal", "Custom guidance",
                 null, List.of(), "maintainer", List.of("maintainer"), PersonaStatus.DRAFT, 7, 1, 2, true);
         store.create(existing);
-        final var netra = new Key("arnold", "personas", "netra");
-        when(client.exists(any(), eq(netra))).thenReturn(false, true);
+        final var mamori = new Key("arnold", "personas", "mamori");
+        when(client.exists(any(), eq(mamori))).thenReturn(false, true);
 
         new ManagedBuiltinPersonaSeeder(store).start();
         final var afterFirstStart = Map.copyOf(records);
@@ -107,7 +107,7 @@ class ManagedBuiltinPersonaSeederTest {
 
         assertEquals(4, records.size());
         assertEquals(afterFirstStart, records);
-        assertEquals(existing, store.get("netra").orElseThrow());
+        assertEquals(existing, store.get("mamori").orElseThrow());
         final var catalog = new PersonaServiceImpl(store, mock(PersonaSubscriptionService.class)).list("reader");
         assertEquals(Set.of("hayai", "kozo", "shinrai"),
                 Set.copyOf(catalog.stream().map(PersonaResponse::id).toList()));

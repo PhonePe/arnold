@@ -112,8 +112,8 @@ class ManagedForgeCatalogWorkerTest {
         verify(control, never()).update(any(), any());
         worker(true, changes).backfill();
         verify(control).update(argThat(row -> CHECKPOINT.equals(row.id()) && "4096".equals(row.value())), eq(7L));
-        verify(catalog, times(2)).observe(argThat(change -> "17".equals(change.repositoryId())
-                && change.providerUpdatedAt() == 1234 && "closed".equals(change.state())), eq("user"));
+        verify(catalog, times(2)).observeWithUsers(argThat(change -> "17".equals(change.repositoryId())
+                && change.providerUpdatedAt() == 1234 && "closed".equals(change.state())), eq(List.of("user")));
         verify(associations, never()).findByMergeRequest("open");
 
         when(control.getVersioned(CHECKPOINT)).thenReturn(Optional.of(new VersionedValue<>(checkpoint("4096"), 8L)));
@@ -128,13 +128,26 @@ class ManagedForgeCatalogWorkerTest {
         final var disabled = worker(false, changes);
         disabled.backfill();
         verifyNoInteractions(control);
-        disabled.enrich();
-        verify(catalog).enrichPending();
-        verify(changes).processCatalogPending(eq(100), any());
-
         when(election.acquireOrRenew(eq(BACKFILL), anyString(), anyLong())).thenReturn(follower);
         worker(true, changes).backfill();
         verify(changes, never()).scanPartitions(anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void testEnrich_shouldDrainMultiplePagesWithSameCursor_beforeEnrichment() {
+        final var changes = mock(AerospikeChangeRequestStore.class);
+        when(election.acquireOrRenew(eq(ENRICH), anyString(), anyLong())).thenReturn(leader);
+        final var cursors = new ArrayList<PartitionFilter>();
+        when(changes.processCatalogPending(eq(100), any(), any())).thenAnswer(call -> {
+            cursors.add(call.getArgument(1));
+            return cursors.size() >= 2;
+        });
+        final var worker = worker(false, changes);
+        worker.enrich();
+        final var ordered = org.mockito.Mockito.inOrder(changes, catalog);
+        ordered.verify(changes, times(2)).processCatalogPending(eq(100), any(), any());
+        ordered.verify(catalog).enrichPending();
+        assertEquals(cursors.get(0), cursors.get(1));
     }
 
     private ManagedForgeCatalogWorker worker(final boolean enabled, final AerospikeChangeRequestStore changes) {

@@ -54,7 +54,7 @@ class PersonaSubscriptionServiceTest {
     private final ForgeGroup child = group("child", root.id());
     private final ChangeRequestRecord change = new ChangeRequestRecord("change", GITLAB, "17", "77", 1, "repo",
             "title", "", "", "branch", "main", "sha", "open", "", false, 1L, List.of(), List.of(), List.of(), 1, 1);
-    private final ForgeProject project = ForgeProject.observed(change, null).resolved(new CatalogDetails("repo",
+    private final ForgeProject project = ForgeProject.observed(change, List.of()).resolved(new CatalogDetails("repo",
             false, child.id(), List.of(child, root), List.of(), true), System.currentTimeMillis());
 
     @BeforeEach

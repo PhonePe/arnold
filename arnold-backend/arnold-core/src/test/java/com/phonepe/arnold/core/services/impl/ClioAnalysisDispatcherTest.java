@@ -58,12 +58,12 @@ class ClioAnalysisDispatcherTest {
                 "RFC_URL", "https://docs.example/rfc",
                 "JIRA_TICKETS", "ACME-123,ACME-456",
                 "REVIEW_CONTEXT", "Focus on retry behavior.",
-                "REVIEW_PERSONAS_JSON", "[{\"id\":\"netra\",\"name\":\"Netra\",\"instructions\":\"Check security.\",\"version\":1}]"
+                "REVIEW_PERSONAS_JSON", "[{\"id\":\"mamori\",\"name\":\"Mamori\",\"instructions\":\"Check security.\",\"version\":1}]"
         )))).thenReturn(99L);
 
         final var pipelineId = dispatcher.dispatch("gitlab:42:12", "run-1", "improve",
                 "https://docs.example/rfc", java.util.List.of("ACME-123", "ACME-456"),
-                "Focus on retry behavior.", List.of(new ReviewPersonaSnapshot("netra", "Netra",
+                "Focus on retry behavior.", List.of(new ReviewPersonaSnapshot("mamori", "Mamori",
                         "Check security.", 1)), null);
 
         assertEquals(99L, pipelineId);
@@ -75,7 +75,7 @@ class ClioAnalysisDispatcherTest {
                 "RFC_URL", "https://docs.example/rfc",
                 "JIRA_TICKETS", "ACME-123,ACME-456",
                 "REVIEW_CONTEXT", "Focus on retry behavior.",
-                "REVIEW_PERSONAS_JSON", "[{\"id\":\"netra\",\"name\":\"Netra\",\"instructions\":\"Check security.\",\"version\":1}]"
+                "REVIEW_PERSONAS_JSON", "[{\"id\":\"mamori\",\"name\":\"Mamori\",\"instructions\":\"Check security.\",\"version\":1}]"
         )));
     }
 
@@ -87,7 +87,7 @@ class ClioAnalysisDispatcherTest {
         when(changeRequestStore.get("gitlab:42:12")).thenReturn(Optional.of(mergeRequest));
 
         dispatcher.dispatch("gitlab:42:12", "run-1", "improve", null, List.of(), null,
-                List.of(new ReviewPersonaSnapshot("netra", "Netra", "Check security.", 3),
+                List.of(new ReviewPersonaSnapshot("mamori", "Mamori", "Check security.", 3),
                         new ReviewPersonaSnapshot("sai", "Sai", "Check bugs.", 1)), null);
 
         verify(gitLabClient).submit(eq(Map.of(
@@ -95,7 +95,7 @@ class ClioAnalysisDispatcherTest {
                 "MR_LINK", "https://gitlab.example/team/repo/-/merge_requests/12",
                 "ARNOLD_RUN_ID", "run-1",
                 "ARNOLD_MERGE_REQUEST_ID", "gitlab:42:12",
-                "REVIEW_PERSONA_REFS", "netra@3,sai@1"
+                "REVIEW_PERSONA_REFS", "mamori@3,sai@1"
         )));
     }
 

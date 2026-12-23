@@ -71,7 +71,7 @@ public class PersonaSubscriptionService {
         final var newestFirst = Comparator.comparingLong(ChangeRequestRecord::providerUpdatedAt)
                 .thenComparingLong(ChangeRequestRecord::lastSyncedAt).reversed();
         for (final var change : changes.stream().sorted(newestFirst).toList()) {
-            final var key = ForgeProject.observed(change, userId).id();
+            final var key = ForgeProject.key(change);
             result.put(change.id(), repoSources.computeIfAbsent(key, unused -> {
                 final var sources = new LinkedHashMap<String, List<String>>();
                 append(sources, cache.computeIfAbsent(PERSONAL + userId, this::ids), "personal");

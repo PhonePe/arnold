@@ -29,7 +29,7 @@ import java.util.List;
 @Singleton
 public class ManagedBuiltinPersonaSeeder implements Managed {
     private static final List<PersonaRecord> DEFAULTS = List.of(
-            builtIn("netra", "Netra", "Security and compliance reviewer",
+            builtIn("mamori", "Mamori", "Security and compliance reviewer",
                     "Prioritize authentication, authorization, sensitive data exposure, injection, and policy compliance. Report only actionable security risks supported by the changed code.",
                     List.of("security", "compliance")),
             builtIn("hayai", "Hayai", "Performance and hot-path reviewer",

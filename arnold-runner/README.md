@@ -18,7 +18,7 @@ the compatible Arnold callback contract before this runner version.
 
 ### Review persona attribution
 
-Selected review personas arrive either inline as `REVIEW_PERSONAS_JSON` or as `REVIEW_PERSONA_REFS=netra@3,sai@1`.
+Selected review personas arrive either inline as `REVIEW_PERSONAS_JSON` or as `REVIEW_PERSONA_REFS=mamori@3,sai@1`.
 With refs, the runner fetches the run's persona snapshot from
 `GET {ARNOLD_URL}/analysis-callbacks/v1/runs/{ARNOLD_RUN_ID}/personas?refs=...` using its runner API key (`ARNOLD_RUNNER_API_KEY`)
 (`analysis_callback_write`) and fails the run if the fetch fails or the snapshot does not match the refs.

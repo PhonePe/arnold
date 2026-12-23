@@ -72,7 +72,7 @@ class ProjectionServiceImplTest {
                 Map.of("p1", new PersonaReviewResult("run-1", "p1", PersonaReviewResult.Outcome.SUCCEEDED, null,
                                 List.of(finding), new com.phonepe.arnold.models.analysis.TokenUsage(90, 10, List.of())),
                         "p2", new PersonaReviewResult("run-1", "p2", PersonaReviewResult.Outcome.FAILED, "boom")),
-                7L, null, List.of(new ReviewPersonaSnapshot("p1", "Netra", "x", 3)), "fp", 1_000, 4_000,
+                7L, null, List.of(new ReviewPersonaSnapshot("p1", "Mamori", "x", 3)), "fp", 1_000, 4_000,
                 new ExecutionOptions("copilot", "gpt"));
         givenEvent(ProjectionQueue.ANALYSIS_RUN, "run-1");
         when(runs.get("run-1")).thenReturn(Optional.of(run));

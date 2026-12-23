@@ -50,7 +50,7 @@ You do not set these yourself; they are listed to help when reading logs.
 | `ARNOLD_MERGE_REQUEST_ID` | Change request id in Arnold |
 | `MR_LINK` | PR/MR URL |
 | `EXECUTION_ID` | Execution id for smart diff and group review |
-| `REVIEW_PERSONA_REFS` | Personas to apply, e.g. `netra@3,hayai@1`; the runner fetches the snapshot |
+| `REVIEW_PERSONA_REFS` | Personas to apply, e.g. `mamori@3,hayai@1`; the runner fetches the snapshot |
 | `CLIO_HARNESS`, `CLIO_OPENCODE_MODEL` / `CLIO_LLM_MODEL` | Harness and model chosen for the run |
 | `ARNOLD_COPILOT_KEY` | Short-lived Copilot execution key (Copilot runs only) |
 | `SCM_GITHUB_TOKEN` | Installation token (GitHub PRs) |

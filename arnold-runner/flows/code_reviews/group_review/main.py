@@ -22,7 +22,7 @@ import shutil
 from dotenv import load_dotenv
 
 from flows.code_reviews.group_review.flow import create_group_review_flow
-from flows.code_reviews.group_review.nodes import Callback, StaleRun
+from flows.code_reviews.group_review.nodes import Callback, MissingCredentials, StaleRun
 from utils.env import get_env_optional
 
 
@@ -44,7 +44,7 @@ def execute(callback, token):
             shared["findings"],
             str(error),
         )
-    except Exception:
+    except Exception as error:
         for mid, state in shared["states"].items():
             if state in {"preparing", "reviewing"}:
                 shared["states"][mid] = "failed"
@@ -52,7 +52,8 @@ def execute(callback, token):
             "partial" if shared["findings"] else "failed",
             shared["states"],
             shared["findings"],
-            "Group analysis could not finish. See the runner logs.",
+            str(error) if isinstance(error, MissingCredentials)
+            else "Group analysis could not finish. See the runner logs.",
             member_reviews=shared.get("member_reviews"),
         )
         raise
@@ -68,11 +69,9 @@ def main():
     parser.add_argument("--execution-id", required=True)
     args = parser.parse_args()
     url = get_env_optional("ARNOLD_URL")
-    token = os.environ.get("GITLAB_ACCESS_TOKEN") or os.environ.get("SCM_GITHUB_TOKEN")
-    if not url or not (token or os.environ.get("SCM_GITHUB_TOKENS")):
-        raise ValueError("ARNOLD_URL and an SCM token (GITLAB_ACCESS_TOKEN, SCM_GITHUB_TOKEN or SCM_GITHUB_TOKENS)"
-                         " are required")
-    execute(Callback(url, args.run_id, args.execution_id), token)
+    if not url:
+        raise ValueError("ARNOLD_URL is required")
+    execute(Callback(url, args.run_id, args.execution_id), os.environ.get("GITLAB_ACCESS_TOKEN"))
 
 
 if __name__ == "__main__":

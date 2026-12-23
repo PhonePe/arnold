@@ -265,7 +265,7 @@ def test_persona_findings_are_attributed_and_skill_findings_stay_general(monkeyp
 
     def fake_agentic(prompt, tools, **kwargs):
         _invoke_tool(tools, "publish_review_context", context={"evidence": []})
-        _invoke_tool(tools, "submit_specialist_findings", reviewer_id="persona-netra",
+        _invoke_tool(tools, "submit_specialist_findings", reviewer_id="persona-mamori",
                      code_suggestions=[finding("persona.py")])
         _invoke_tool(tools, "submit_specialist_findings", reviewer_id="python-review",
                      code_suggestions=[finding("skill.py", persona_id="spoofed")])
@@ -276,7 +276,7 @@ def test_persona_findings_are_attributed_and_skill_findings_stay_general(monkeyp
         "changed_files": [{"path": "base.py", "status": "M"}],
         "source_branch": "feature", "target_branch": "main", "mr_title": "t", "mr_description": "",
         "local_repo_path": "/repo", "skill_folders": ["python-review"],
-        "review_personas": [{"id": "netra", "name": "Netra", "instructions": "Check auth.", "version": 4}],
+        "review_personas": [{"id": "mamori", "name": "Mamori", "instructions": "Check auth.", "version": 4}],
         "graph_tools_available": False, "min_confidence": 0.7,
     })
 
@@ -284,7 +284,7 @@ def test_persona_findings_are_attributed_and_skill_findings_stay_general(monkeyp
                    for c in result["review_comments"]}
     assert attribution == {
         "base.py": (None, None, None),
-        "persona.py": ("netra", 4, "Netra"),
+        "persona.py": ("mamori", 4, "Mamori"),
         "skill.py": (None, None, None),
     }
 
@@ -293,17 +293,17 @@ def test_retained_duplicate_inherits_persona_attribution():
     comments = [
         {"relevant_file": "a.py"},
         {"relevant_file": "a.py", "persona_id": "sai", "persona_version": 1},
-        {"relevant_file": "a.py", "persona_id": "netra", "persona_version": 2, "persona_name": "Netra"},
-        {"relevant_file": "b.py", "persona_id": "netra", "persona_version": 2},
+        {"relevant_file": "a.py", "persona_id": "mamori", "persona_version": 2, "persona_name": "Mamori"},
+        {"relevant_file": "b.py", "persona_id": "mamori", "persona_version": 2},
     ]
 
     inherit_duplicate_personas(
         comments,
         {"new-1": "new-0", "new-2": "new-0", "new-3": "prev-0"},
-        ["netra", "sai"],
+        ["mamori", "sai"],
     )
 
-    assert (comments[0]["persona_id"], comments[0]["persona_version"], comments[0]["persona_name"]) == ("netra", 2, "Netra")
+    assert (comments[0]["persona_id"], comments[0]["persona_version"], comments[0]["persona_name"]) == ("mamori", 2, "Mamori")
     assert "persona_id" in comments[3]
 
 

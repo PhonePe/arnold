@@ -17,7 +17,9 @@
 package com.phonepe.arnold.core.storage.aerospike;
 
 import com.aerospike.client.IAerospikeClient;
+import com.aerospike.client.exp.Exp;
 import com.aerospike.client.policy.RecordExistsAction;
+import com.aerospike.client.query.RegexFlag;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.livetheoogway.crudstore.aerospike.NamespaceSet;
@@ -45,7 +47,8 @@ public class AerospikeForgeGroupStore extends PolicyScopeStore<ForgeGroup> {
     }
 
     public List<ForgeGroup> legacyGroups() {
-        return unindexed();
+        return scan(Exp.and(missingIndex(), Exp.regexCompare("\"kind\"[[:space:]]*:[[:space:]]*\"GITLAB_GROUP\"",
+                RegexFlag.EXTENDED, Exp.stringBin(storeSetting.dataBin()))));
     }
 
     @Override

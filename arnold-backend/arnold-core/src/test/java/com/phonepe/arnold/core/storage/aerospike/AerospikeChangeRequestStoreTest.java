@@ -16,14 +16,17 @@
 
 package com.phonepe.arnold.core.storage.aerospike;
 
+import com.aerospike.client.AerospikeException;
 import com.aerospike.client.IAerospikeClient;
 import com.aerospike.client.Key;
 import com.aerospike.client.Operation;
 import com.aerospike.client.Record;
+import com.aerospike.client.ResultCode;
 import com.aerospike.client.ScanCallback;
 import com.aerospike.client.policy.GenerationPolicy;
 import com.aerospike.client.policy.ScanPolicy;
 import com.aerospike.client.policy.WritePolicy;
+import com.aerospike.client.query.PartitionFilter;
 import com.aerospike.client.query.RecordSet;
 import com.aerospike.client.query.Statement;
 import com.aerospike.client.task.IndexTask;
@@ -54,19 +57,29 @@ class AerospikeChangeRequestStoreTest {
         final var bins = store.recordDetails(change, List.of("another-reference")).bins();
         assertEquals(List.of("another-reference", "catalog:pending"), bins[1].value.getObject());
         final var rows = mock(RecordSet.class);
+        final var failed = new Key("test", "changes", "failed");
         final var key = new Key("test", "changes", change.id());
-        when(client.query(isNull(), any(Statement.class))).thenReturn(rows);
-        when(rows.getKey()).thenReturn(key);
-        when(rows.getRecord()).thenReturn(new Record(Map.of("data", bins[0].value.getObject()), 9, 0));
-        when(rows.next()).thenReturn(true, true, false);
-
-        assertThrows(IllegalStateException.class, () -> store.processCatalogPending(100, mr -> {
-            throw new IllegalStateException("catalog unavailable");
-        }));
-        verify(client, never()).operate(any(), any(), any(Operation.class));
-        store.processCatalogPending(100, mr -> assertEquals("connected", mr.catalogUserId()));
+        final var later = new Key("test", "changes", "later");
+        when(client.queryPartitions(isNull(), any(Statement.class), any())).thenReturn(rows);
+        when(rows.getKey()).thenReturn(failed, key, later);
+        when(rows.getRecord()).thenReturn(new Record(Map.of("data", "{\"id\":\"failed\"}"), 8, 0),
+                new Record(Map.of("data", bins[0].value.getObject()), 9, 0),
+                new Record(Map.of("data", "{\"id\":\"later\"}"), 10, 0));
+        when(rows.next()).thenReturn(true, true, true, false);
+        when(client.operate(any(), eq(key), any(Operation.class)))
+                .thenThrow(new AerospikeException(ResultCode.GENERATION_ERROR));
+        final var observed = new java.util.ArrayList<String>();
+        store.processCatalogPending(100, PartitionFilter.all(), mr -> {
+            if ("failed".equals(mr.id())) {
+                throw new IllegalStateException("catalog unavailable");
+            }
+            observed.add(mr.id());
+        });
+        assertEquals(List.of(change.id(), "later"), observed);
+        verify(client, never()).operate(any(), eq(failed), any(Operation.class));
         verify(client).operate(argThat(p -> p.generationPolicy == GenerationPolicy.EXPECT_GEN_EQUAL
                 && p.generation == 9), eq(key), any(Operation.class));
+        verify(client).operate(argThat(p -> p.generation == 10), eq(later), any(Operation.class));
     }
 
     @Test
@@ -85,14 +98,14 @@ class AerospikeChangeRequestStoreTest {
             return null;
         }).when(client).scanPartitions(any(), any(), anyString(), anyString(), any(), anyString());
         final var rows = mock(RecordSet.class);
-        when(client.query(isNull(), any(Statement.class))).thenReturn(rows);
+        when(client.queryPartitions(isNull(), any(Statement.class), any())).thenReturn(rows);
         when(rows.getKey()).thenReturn(key);
         when(rows.getRecord()).thenReturn(corrupt);
         when(rows.next()).thenReturn(true, false);
         final Consumer<ChangeRequestRecord> unexpected = mr -> fail("unreadable record was observed");
 
         assertDoesNotThrow(() -> store.scanPartitions(0, 32, unexpected));
-        assertDoesNotThrow(() -> store.processCatalogPending(100, unexpected));
+        assertDoesNotThrow(() -> store.processCatalogPending(100, PartitionFilter.all(), unexpected));
         verify(client).operate(argThat(p -> p.generation == 4), eq(key), any(Operation.class));
     }
 }

@@ -49,7 +49,7 @@ def test_build_shared_dict_appends_review_context(monkeypatch):
 
 def test_build_shared_dict_loads_review_personas(monkeypatch):
     monkeypatch.setenv("REVIEW_PERSONAS_JSON", json.dumps([{
-        "id": "netra", "name": "Netra", "instructions": "Check security.", "version": 1,
+        "id": "mamori", "name": "Mamori", "instructions": "Check security.", "version": 1,
     }]))
     args = SimpleNamespace(
         jira_url=None, jira_token=None, jira_cloud_id=None, jira_browse_url=None, jira_tickets=None,
@@ -61,7 +61,7 @@ def test_build_shared_dict_loads_review_personas(monkeypatch):
         args, "repo", "feature", "main", "42", 7, "gitlab", "token", "project", {},
     )
 
-    assert shared["review_personas"][0]["id"] == "netra"
+    assert shared["review_personas"][0]["id"] == "mamori"
 
 
 def test_automatic_personas_do_not_consume_manual_slots(monkeypatch):
@@ -83,7 +83,7 @@ class _Response:
 
 
 def _persona_env(monkeypatch):
-    monkeypatch.setenv("REVIEW_PERSONA_REFS", "netra@3,sai@1")
+    monkeypatch.setenv("REVIEW_PERSONA_REFS", "mamori@3,sai@1")
     monkeypatch.setenv("ARNOLD_RUN_ID", "run-1")
     monkeypatch.setenv("REVIEW_PERSONAS_JSON", "")
     monkeypatch.setattr(cli, "get_env_optional", lambda key: "https://arnold/" if key == "ARNOLD_URL" else None)
@@ -94,7 +94,7 @@ def test_review_persona_refs_fetch_personas_from_arnold(monkeypatch):
     _persona_env(monkeypatch)
     calls = []
     personas = [
-        {"id": "netra", "name": "Netra", "instructions": "Check auth.", "version": 3},
+        {"id": "mamori", "name": "Mamori", "instructions": "Check auth.", "version": 3},
         {"id": "sai", "name": "Sai", "instructions": "Check perf.", "version": 1},
     ]
 
@@ -107,7 +107,7 @@ def test_review_persona_refs_fetch_personas_from_arnold(monkeypatch):
     assert cli._review_personas_from_env() == personas
     assert calls == [(
         "https://arnold/analysis-callbacks/v1/runs/run-1/personas",
-        {"refs": "netra@3,sai@1"},
+        {"refs": "mamori@3,sai@1"},
         {"Authorization": "O-token"},
     )]
 
@@ -115,7 +115,7 @@ def test_review_persona_refs_fetch_personas_from_arnold(monkeypatch):
 def test_review_persona_refs_reject_mismatched_snapshot(monkeypatch):
     _persona_env(monkeypatch)
     monkeypatch.setattr("requests.get", lambda url, **kwargs: _Response({"success": True, "response": [
-        {"id": "netra", "name": "Netra", "instructions": "Check auth.", "version": 2},
+        {"id": "mamori", "name": "Mamori", "instructions": "Check auth.", "version": 2},
     ]}))
 
     with pytest.raises(RuntimeError, match="do not match"):

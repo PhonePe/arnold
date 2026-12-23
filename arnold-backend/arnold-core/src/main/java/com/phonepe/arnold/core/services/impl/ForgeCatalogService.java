@@ -42,7 +42,6 @@ import java.util.LinkedHashMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -67,12 +66,13 @@ public class ForgeCatalogService {
     }
 
     public void observe(ChangeRequestRecord change) {
-        observe(change, null);
+        observeWithUsers(change, change.catalogUserIds());
     }
 
     public ForgeProject verified(ChangeRequestRecord change, String userId, Map<String, ForgeGroup> namespaces) {
-        observe(change, userId);
-        return verified(ForgeProject.observed(change, userId).id(), userId, namespaces);
+        observeWithUsers(change, change.provider() == VersionControlProviderType.GITLAB && userId != null
+                ? List.of(userId) : change.catalogUserIds());
+        return verified(ForgeProject.key(change), userId, namespaces);
     }
 
     public ForgeProject verified(String key, String userId) {
@@ -100,13 +100,13 @@ public class ForgeCatalogService {
                 final var github = project.provider() == VersionControlProviderType.GITHUB;
                 final var failureKey = new VerificationKey(key, github ? null : userId, project.lookupPath(), project.observedAt());
                 if ((project.status() != ForgeProject.Status.RESOLVED && project.retryAt() > now
-                        && (github || userId == null || Objects.equals(userId, project.observedUserId())))
+                        && (github || userId == null || project.observedUserIds().contains(userId)))
                         || verificationFailures.getIfPresent(failureKey) != null) {
                     throw ArnoldError.raise(ArnoldErrorCode.CATALOG_UNAVAILABLE).build();
                 }
                 try {
                     final var details = resolver.get().resolveAncestry(project.provider(), project.externalId(),
-                            project.lookupPath(), userId == null ? project.observedUserId() : userId);
+                            project.lookupPath(), userId == null ? project.observedUserIds() : List.of(userId));
                     details.groups().forEach(group -> {
                         groups.create(group);
                         if (group.namespace()) namespaces.put(group.id(), group);
@@ -180,16 +180,8 @@ public class ForgeCatalogService {
         }
     }
 
-    private ForgeProject resolve(ForgeProject project, String userId, long now) {
-        final var details = resolver.get().resolve(project.provider(), project.externalId(), project.lookupPath(),
-                userId == null ? project.observedUserId() : userId);
-        details.groups().forEach(groups::create);
-        final var resolved = project.resolved(details, now);
-        return resolved.teamsComplete() ? resolved : resolved.withTeamRetry(now + DAY);
-    }
-
-    public void observe(ChangeRequestRecord change, String observedUserId) {
-        final var seed = ForgeProject.observed(change, observedUserId);
+    public void observeWithUsers(ChangeRequestRecord change, List<String> observedUserIds) {
+        final var seed = ForgeProject.observed(change, observedUserIds);
         for (int attempt = 0; attempt < 8; attempt++) {
             final var current = projects.getWithVersion(seed.id());
             if (current.isEmpty()) {
@@ -204,7 +196,7 @@ public class ForgeCatalogService {
                 }
             }
             final var stored = current.get().value();
-            final var next = stored.refresh(change, System.currentTimeMillis() - DAY, observedUserId);
+            final var next = stored.refresh(change, System.currentTimeMillis() - DAY, observedUserIds);
             if (stored == next) {
                 return;
             }
@@ -239,7 +231,11 @@ public class ForgeCatalogService {
             ForgeProject next;
             boolean limited = false;
             try {
-                next = resolve(project, project.observedUserId(), now);
+                final var details = resolver.get().resolveWithUsers(project.provider(), project.externalId(),
+                        project.lookupPath(), project.observedUserIds());
+                details.groups().forEach(groups::create);
+                final var resolved = project.resolved(details, now);
+                next = resolved.teamsComplete() ? resolved : resolved.withTeamRetry(now + DAY);
             } catch (RuntimeException failure) {
                 boolean inaccessible = failure instanceof ForgeProjectResolver.Inaccessible;
                 if (failure instanceof ArnoldError error) {

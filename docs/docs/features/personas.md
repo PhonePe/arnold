@@ -13,7 +13,7 @@ personas with those IDs keep their configuration and publication status.
 
 | Persona | Focus | Guidance |
 |---|---|---|
-| **Netra** | Security and compliance | Authentication, authorization, sensitive data exposure, injection, policy compliance. Only actionable risks supported by the changed code |
+| **Mamori** | Security and compliance | Authentication, authorization, sensitive data exposure, injection, policy compliance. Only actionable risks supported by the changed code |
 | **Hayai** | Performance and hot paths | Algorithmic complexity, unnecessary I/O, N+1 access, allocation pressure, blocking work, hot-path regressions. Ignores cosmetic micro-optimisations |
 | **Kōzō** | Architecture and contracts | Module boundaries, API and schema compatibility, ownership, coupling, structure. Concrete contract drift and architectural regressions |
 | **Shinrai** | Reliability and resilience | Retries, idempotency, timeouts, concurrency, failure recovery, observability, data loss. States the exact failure condition for every finding |
@@ -68,7 +68,7 @@ The generated policy is limited to 8000 characters.
   can be deleted.
 - Every save increments the persona's **version**. Edits use optimistic concurrency, so two people cannot overwrite
   each other's changes silently.
-- When a run starts, Arnold snapshots the selected personas at their current versions (`netra@3`). Later edits do not
+- When a run starts, Arnold snapshots the selected personas at their current versions (`mamori@3`). Later edits do not
   change a running or completed run, and retries reuse the original versions.
 
 **Discover** lists published personas; **Managed by me** lists those you contribute to, including drafts.
@@ -86,8 +86,8 @@ can skip an automatic persona for one run without affecting anyone else's settin
 
 ## How persona findings look
 
-On the forge, a persona's comment begins with a visible line such as *🎭 **Netra** review persona*, plus a hidden
-marker that ties it to the run and persona version. In Arnold, the finding shows *Raised by the Netra review persona
+On the forge, a persona's comment begins with a visible line such as *🎭 **Mamori** review persona*, plus a hidden
+marker that ties it to the run and persona version. In Arnold, the finding shows *Raised by the Mamori review persona
 (v3)*, and the **Persona** tab of the review workspace groups findings by persona.
 
 When a persona and the general review find the same issue, the duplicate is dropped and the persona keeps the

@@ -80,6 +80,7 @@ Set these keys under `serviceCoreConfiguration.personaSubscriptions` and restart
 | `enabled` | `false` | Show and allow the Copilot harness |
 | `jobTokenExchangeEnabled` | `false` | Let runners exchange execution keys for users' tokens. Follows `COPILOT_ENABLED` |
 | `clientId` | | GitHub OAuth App (device flow) |
+| `credentialSet` | `arnold-copilot-v1` | Legacy set name in the OAuth-state namespace. Used for each unset Copilot storage entry; the grant set appends `-executions`. |
 | `encryptionKey` | | Base64 32-byte AES key for stored tokens |
 
 ## Full default file

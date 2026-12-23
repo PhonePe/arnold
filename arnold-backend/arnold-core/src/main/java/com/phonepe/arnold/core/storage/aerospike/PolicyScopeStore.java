@@ -58,10 +58,6 @@ abstract class PolicyScopeStore<T extends Id> extends AerospikeStore<T> {
         return found;
     }
 
-    List<T> unindexed() {
-        return scan(missingIndex());
-    }
-
     Exp missingIndex() {
         return Exp.not(Exp.binExists(storeSetting.refIdSetting().refIdBin()));
     }

@@ -83,23 +83,23 @@ class PersonaServiceImplCoverageTest {
     @Test
     void testList_shouldServeBuiltInsFromStoreFirst_whenMigrated() {
         when(store.list()).thenReturn(List.of(persona("custom", PersonaStatus.PUBLISHED, 1, 99, "owner"),
-                builtIn("netra", PersonaStatus.PUBLISHED)));
+                builtIn("mamori", PersonaStatus.PUBLISHED)));
 
         final var personas = service.list("user-1");
 
-        assertEquals(List.of("netra", "custom"), personas.stream().map(response -> response.id()).toList());
+        assertEquals(List.of("mamori", "custom"), personas.stream().map(response -> response.id()).toList());
         assertTrue(personas.get(0).systemOwned());
         assertEquals(List.of(SANJAY, TUSHAR), personas.get(0).contributorIds());
     }
 
     @Test
     void testManage_shouldLetContributorUnpublishButNeverDeleteBuiltIn() {
-        when(store.getWithVersion("netra")).thenReturn(
-                Optional.of(Versioned.of(builtIn("netra", PersonaStatus.PUBLISHED), 1L)));
+        when(store.getWithVersion("mamori")).thenReturn(
+                Optional.of(Versioned.of(builtIn("mamori", PersonaStatus.PUBLISHED), 1L)));
         when(store.getWithVersion("hayai")).thenReturn(
                 Optional.of(Versioned.of(builtIn("hayai", PersonaStatus.DRAFT), 1L)));
 
-        final var response = service.unpublish(TUSHAR, "netra", 1);
+        final var response = service.unpublish(TUSHAR, "mamori", 1);
 
         assertEquals(PersonaStatus.DRAFT, response.status());
         assertTrue(response.systemOwned());
@@ -173,11 +173,11 @@ class PersonaServiceImplCoverageTest {
         when(store.getWithVersion("p1")).thenReturn(
                 Optional.of(Versioned.of(persona("p1", PersonaStatus.DRAFT, 1, 1, "owner"), 1L)));
         when(store.getWithVersion("none")).thenReturn(Optional.empty());
-        when(store.getWithVersion("netra")).thenReturn(Optional.of(Versioned.of(new PersonaRecord("netra", "Netra",
+        when(store.getWithVersion("mamori")).thenReturn(Optional.of(Versioned.of(new PersonaRecord("mamori", "Mamori",
                 "Summary", "", POLICY, List.of(), SANJAY, List.of(SANJAY, TUSHAR), PersonaStatus.PUBLISHED, 1, 0, 0),
                 1L)));
 
-        assertCode(ArnoldErrorCode.FORBIDDEN_ERROR, () -> service.publish("user-1", "netra", 1));
+        assertCode(ArnoldErrorCode.FORBIDDEN_ERROR, () -> service.publish("user-1", "mamori", 1));
         assertCode(ArnoldErrorCode.NOT_FOUND_ERROR, () -> service.publish("user-1", "none", 1));
         assertCode(ArnoldErrorCode.FORBIDDEN_ERROR, () -> service.delete("intruder", "p1", 1));
     }

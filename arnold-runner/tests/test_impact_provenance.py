@@ -90,16 +90,16 @@ class TestReviewCommentMetadata:
     def test_persona_comment_carries_persona_marker(self):
         formatted = PostMergeRequestComments()._format_comments([
             {"suggestion_content": "Fix it", "file": "a.py", "line": 1,
-             "persona_id": "netra", "persona_version": 3, "persona_name": "Netra *QA*"},
+             "persona_id": "mamori", "persona_version": 3, "persona_name": "Mamori *QA*"},
             {"suggestion_content": "Fix it", "file": "a.py", "line": 2},
         ])
 
-        assert formatted[0]["body"].startswith("🎭 **Netra QA** review persona\n\n**General:** Fix it")
+        assert formatted[0]["body"].startswith("🎭 **Mamori QA** review persona\n\n**General:** Fix it")
 
         assert formatted[0]["body"].endswith(
-            "\n\n<!-- arnold -->\n\n<!-- arnold-persona:run-1:netra@3 -->"
+            "\n\n<!-- arnold -->\n\n<!-- arnold-persona:run-1:mamori@3 -->"
         )
-        assert (formatted[0]["persona_id"], formatted[0]["persona_version"]) == ("netra", 3)
+        assert (formatted[0]["persona_id"], formatted[0]["persona_version"]) == ("mamori", 3)
         assert "arnold-persona" not in formatted[1]["body"]
         assert "review persona" not in formatted[1]["body"]
         assert formatted[1]["persona_id"] is None
@@ -108,7 +108,7 @@ class TestReviewCommentMetadata:
     def test_standalone_persona_comment_has_no_persona_marker(self):
         formatted = PostMergeRequestComments()._format_comments([
             {"suggestion_content": "Fix it", "file": "a.py", "line": 1,
-             "persona_id": "netra", "persona_version": 3},
+             "persona_id": "mamori", "persona_version": 3},
         ])
 
         assert "arnold-persona" not in formatted[0]["body"]

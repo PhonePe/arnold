@@ -26,7 +26,6 @@ import com.phonepe.arnold.core.model.events.NotificationRequested;
 import com.phonepe.arnold.core.model.mergequeue.MergeRequestGroup;
 import com.phonepe.arnold.core.model.notification.NotificationType;
 import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
-import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
 import com.phonepe.arnold.core.services.impl.PersonaSelectionResolver;
 import com.phonepe.arnold.core.services.impl.ProjectionQueue;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeGroupAnalysisRunStore;
@@ -54,7 +53,6 @@ public class GroupAnalysisService {
     private static final Set<String> ACTIVE = Set.of(QUEUED, "running");
     // GitLab notes, GitHub review comments and GitHub conversation comments.
     private static final List<String> COMMENT_ANCHORS = List.of("#note_", "#discussion_r", "#issuecomment-");
-    private static final String GITHUB_PREFIX = VersionControlProviderType.GITHUB.name().toLowerCase(Locale.ROOT) + ":";
     private final AerospikeGroupAnalysisRunStore store;
     private final AerospikeMergeRequestGroupStore groups;
     private final ChangeRequestService changeRequests;
@@ -301,15 +299,8 @@ public class GroupAnalysisService {
 
     private GroupAnalysisResponse dispatch(final GroupAnalysisRun run) {
         try {
-            final var variables = new HashMap<>(Map.of("WORKFLOW", "group_review", "ARNOLD_RUN_ID", run.id(),
-                    "EXECUTION_ID", run.result().executionId()));
-            final var pullRequests = run.result().members().stream()
-                    .filter(member -> member.mergeRequestId().startsWith(GITHUB_PREFIX))
-                    .map(member -> member.projectId() + "=" + member.webUrl())
-                    .collect(java.util.stream.Collectors.joining("\n"));
-            if (!pullRequests.isEmpty()) {
-                variables.put(RunnerDispatcher.GROUP_PULL_REQUESTS, pullRequests);
-            }
+            final var variables = Map.of("WORKFLOW", "group_review", "ARNOLD_RUN_ID", run.id(),
+                    "EXECUTION_ID", run.result().executionId());
             final var pipelineId = pipelines.submit(variables);
             final var updated = mutate(run.id(), current -> current.result().executionId().equals(run.result().executionId())
                     ? current.withResult(current.result().withPipelineId(pipelineId)) : current);

@@ -114,13 +114,13 @@ class CommentServiceImplCoverageTest {
         when(provider.listDiscussions(10L, 12L, "u")).thenReturn(List.of(published(7, 1)));
         when(provider.listDrafts(10L, 12L, "u")).thenReturn(List.of());
         when(feedbackService.feedbackByNote(10L, 12L, List.of(7L))).thenReturn(Map.of(7L,
-                ReviewFeedbackDocument.builder().noteId(7L).analysisRunId("run").personaId("netra").build(),
+                ReviewFeedbackDocument.builder().noteId(7L).analysisRunId("run").personaId("mamori").build(),
                 8L, ReviewFeedbackDocument.builder().noteId(8L).personaId(" ").build()));
         when(runStore.get("run")).thenThrow(new RuntimeException("down"));
 
         final var r = service.list(VersionControlProviderType.GITLAB, 10L, 12L, "u").get(0);
 
-        assertEquals("netra", r.personaId());
+        assertEquals("mamori", r.personaId());
         assertEquals(0L, r.personaVersion());
         assertEquals("run", r.analysisRunId());
         assertNull(r.personaName());
@@ -227,7 +227,7 @@ class CommentServiceImplCoverageTest {
     @Test
     void personaNamesAreResolvedFromRunSnapshot() {
         final var withPersona = new PublishedComment("p7", 7, null, "d7", 1L, "arnold-bot", "b", true, false, false,
-                "published", 1, 1, null, List.of(), new PersonaAttribution("run", "netra", 3));
+                "published", 1, 1, null, List.of(), new PersonaAttribution("run", "mamori", 3));
         when(provider.listDiscussions(10L, 12L, "u")).thenReturn(List.of(withPersona));
         when(provider.listDrafts(10L, 12L, "u")).thenReturn(List.of());
         when(feedbackService.feedbackByNote(10L, 12L, List.of(7L))).thenReturn(Map.of());

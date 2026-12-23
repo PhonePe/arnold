@@ -25,6 +25,8 @@ import lombok.With;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 public record ChangeRequestRecord(
         String id,
@@ -58,7 +60,8 @@ public record ChangeRequestRecord(
         long providerUpdatedAt,
         long lastSyncedAt,
         @With boolean projectArchived,
-        @With String catalogUserId
+        @With String catalogUserId,
+        @With List<String> catalogUserIds
 ) implements Id {
 
     @JsonCreator
@@ -69,6 +72,9 @@ public record ChangeRequestRecord(
         reviewerNames = reviewerNames == null ? List.of() : List.copyOf(reviewerNames);
         reviewerStates = reviewerStates == null ? List.of() : List.copyOf(reviewerStates);
         labels = labels == null ? List.of() : List.copyOf(labels);
+        catalogUserIds = Stream.concat(Stream.of(catalogUserId),
+                        catalogUserIds == null ? Stream.empty() : catalogUserIds.stream())
+                .filter(Objects::nonNull).filter(userId -> !userId.isBlank()).distinct().toList();
     }
 
     public ChangeRequestRecord(@JsonProperty("id") final String id,
@@ -105,7 +111,7 @@ public record ChangeRequestRecord(
         this(id, provider, repositoryId, providerId, number, repositoryPath, title, description, webUrl, sourceBranch,
                 targetBranch, headSha, state, mergeStatus, draft, authorId, authorName, assigneeIds, assigneeNames,
                 reviewerIds, reviewerNames, reviewerStates, labels, createdAt, mergedAt, closedAt, hasConflicts,
-                blockingDiscussionsResolved, providerUpdatedAt, lastSyncedAt, projectArchived, null);
+                blockingDiscussionsResolved, providerUpdatedAt, lastSyncedAt, projectArchived, null, null);
     }
 
     public ChangeRequestRecord(final String id,

@@ -62,7 +62,7 @@ class PersonaMetricsServiceTest {
         stub(SearchIndexReferences.ANALYSIS_RUNS, Map.of("sources", filters(Map.of(
                         "manualRuns", bucket(3, Map.of()), "automaticRuns", bucket(2, Map.of()))),
                 "runs", filters(Map.of(
-                "runs", bucket(4, Map.of("versions", terms(Map.of("netra@2", 3L, "netra@1", 1L, "sai@1", 4L)))),
+                "runs", bucket(4, Map.of("versions", terms(Map.of("mamori@2", 3L, "mamori@1", 1L, "sai@1", 4L)))),
                 "findings", bucket(10, Map.of(
                         "status", terms(Map.of("posted", 8L, "failed", 2L)),
                         "findingVersions", terms(Map.of("2", 7L, "1", 3L)),
@@ -79,7 +79,7 @@ class PersonaMetricsServiceTest {
                 filters(Map.of("resolvable", bucket(8, Map.of("resolved",
                         filters(Map.of("resolved", bucket(6, Map.of())))))))))));
 
-        final var response = service.metrics("netra", MONDAY, MONDAY + 14 * ReviewFeedbackMetricsService.DAY_MS);
+        final var response = service.metrics("mamori", MONDAY, MONDAY + 14 * ReviewFeedbackMetricsService.DAY_MS);
 
         final var feedback = assertFeedbackQuery(response.from(), response.to());
         final var weeks = (FiltersAggregator) feedback.getSubAggregators().stream()
@@ -109,10 +109,10 @@ class PersonaMetricsServiceTest {
     @Test
     void testSummary_shouldListPersonasAndGeneralBucket() {
         stub(SearchIndexReferences.ANALYSIS_RUNS, "runs", Map.of(
-                "runs", bucket(5, Map.of("personas", terms(Map.of("netra", 3L)))),
+                "runs", bucket(5, Map.of("personas", terms(Map.of("mamori", 3L)))),
                 "findings", bucket(12, Map.of(
                         "findingPersonas", TermsAggregation.builder().name("findingPersonas").buckets(List.of(
-                                TermsAggregation.Bucket.builder().key("netra").count(4).aggregations(Map.of("posted",
+                                TermsAggregation.Bucket.builder().key("mamori").count(4).aggregations(Map.of("posted",
                                         filters(Map.of("posted", bucket(3, Map.of()))))).build())).build(),
                         "general", filters(Map.of("general", bucket(8, Map.of("posted",
                                 filters(Map.of("posted", bucket(8, Map.of())))))))))));
@@ -127,7 +127,7 @@ class PersonaMetricsServiceTest {
 
         assertFeedbackQuery(response.from(), response.to());
         assertEquals(2, response.personas().size());
-        assertEquals("netra", response.personas().get(0).personaId());
+        assertEquals("mamori", response.personas().get(0).personaId());
         assertEquals(3, response.personas().get(0).runs());
         assertEquals(4, response.personas().get(0).findings());
         assertEquals(3, response.personas().get(0).posted());
@@ -141,7 +141,7 @@ class PersonaMetricsServiceTest {
 
     @Test
     void testMetrics_shouldRejectInvalidRange() {
-        assertThrows(ArnoldError.class, () -> service.metrics("netra", 10L, 5L));
+        assertThrows(ArnoldError.class, () -> service.metrics("mamori", 10L, 5L));
     }
 
     @Test

@@ -309,6 +309,11 @@ class Callback:
     def manifest(self):
         return self.request("GET", params={"executionId": self.execution_id})
 
+    def github_token(self, repository_id):
+        return self.request("GET", "/github-token", params={
+            "executionId": self.execution_id, "repositoryId": repository_id,
+        })
+
     def fresh(self):
         if not self.request("GET", "/fresh", params={"executionId": self.execution_id}):
             raise StaleRun("Group membership or revisions changed; start a new analysis.")
@@ -338,21 +343,32 @@ class Callback:
                     raise
 
 
-@contextmanager
-def member_credentials(member):
-    """Expose the installation token Arnold minted for this member's GitHub repository as ``SCM_GITHUB_TOKEN``.
+class MissingCredentials(RuntimeError):
+    pass
 
-    Every GitHub call in the runner (API client, clone URL) reads that variable, and group members can sit in
-    repositories of different GitHub App installations.
-    """
-    token = json.loads(os.environ.get("SCM_GITHUB_TOKENS") or "{}").get(str(member["projectId"]))
-    if not token or not scm.is_github(member["webUrl"]):
-        yield
+
+@contextmanager
+def member_credentials(member, gitlab_token, callback):
+    forge = member["mergeRequestId"].split(":", 1)[0]
+    parsed = urlparse(member["webUrl"])
+    if (forge not in {"github", "gitlab"} or parsed.scheme != "https" or not parsed.hostname
+            or parsed.username or parsed.password or (forge == "github") != scm.is_github(member["webUrl"])):
+        raise ValueError("Invalid group member forge or URL")
+    if forge == "gitlab":
+        if not gitlab_token:
+            raise MissingCredentials("Set GITLAB_ACCESS_TOKEN on the group review runner.")
+        yield gitlab_token
         return
+    try:
+        token = callback.github_token(member["projectId"])
+    except requests.RequestException as error:
+        raise MissingCredentials("Could not obtain a repository token. Check the GitHub App installation.") from error
+    if not token:
+        raise MissingCredentials("Arnold did not return a GitHub repository token.")
     previous = os.environ.get("SCM_GITHUB_TOKEN")
     os.environ["SCM_GITHUB_TOKEN"] = token
     try:
-        yield
+        yield token
     finally:
         if previous is None:
             os.environ.pop("SCM_GITHUB_TOKEN", None)
@@ -367,20 +383,17 @@ def comment_url(member, note_id, web_url=None):
     return f"{member['webUrl']}#note_{note_id}"
 
 
-def member_mr(member, token):
-    parsed = urlparse(member["webUrl"])
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("Invalid member merge request URL")
-    with member_credentials(member):
-        client = scm.connect(f"{parsed.scheme}://{parsed.netloc}", private_token=token, timeout=60)
+def member_mr(member, token, callback):
+    with member_credentials(member, token, callback) as credential:
+        parsed = urlparse(member["webUrl"])
+        client = scm.connect(f"{parsed.scheme}://{parsed.netloc}", private_token=credential, timeout=60)
         return client.projects.get(member["projectId"]).mergerequests.get(member["iid"])
 
 
-def ensure_fresh(members, token, member_mr_fn=None):
-    member_mr_fn = member_mr_fn or member_mr
+def ensure_fresh(members, token, callback):
     result = {}
     for member in members:
-        mr = member_mr_fn(member, token)
+        mr = member_mr(member, token, callback)
         refs = mr.diff_refs or {}
         if mr.state != "opened" or mr.target_branch != member["targetBranch"] or any(
                 refs.get(key) != member[field] for key, field in
@@ -799,12 +812,12 @@ def publish(findings, members, token, callback, states, ensure_fresh_fn=None):
     ensure_fresh_fn = ensure_fresh_fn or ensure_fresh
     by_id = {member["mergeRequestId"]: member for member in members}
     callback.fresh()
-    ensure_fresh_fn(members, token)
+    ensure_fresh_fn(members, token, callback)
     for finding in findings:
         if finding["publicationStatus"] == "posted":
             continue
         callback.fresh()
-        mr = ensure_fresh_fn(members, token)[finding["mergeRequestId"]]
+        mr = ensure_fresh_fn(members, token, callback)[finding["mergeRequestId"]]
         member = by_id[finding["mergeRequestId"]]
         marker = f"<!-- arnold-group:{callback.run_id}:{finding['id']} -->"
         existing = next((note for note in discussion_comments(mr) if marker in note["body"]), None)
@@ -882,7 +895,7 @@ class ValidateGroupSnapshot(Node):
 
     def exec(self, shared):
         shared["callback"].fresh()
-        ensure_fresh(shared["members"], shared["token"])
+        ensure_fresh(shared["members"], shared["token"], shared["callback"])
 
 
 class PrepareGroupMembers(Node):
@@ -912,7 +925,7 @@ class PrepareGroupMembers(Node):
             mid = member["mergeRequestId"]
             shared["states"][mid] = "reviewed" if mid in shared["member_reviews"] else "preparing"
             shared["callback"].update("running", shared["states"], shared["findings"])
-            with member_credentials(member):
+            with member_credentials(member, shared["token"], shared["callback"]):
                 prepared[mid], changes[mid] = prepare(
                     member,
                     manifest["context"],
@@ -1019,7 +1032,7 @@ class FilterGroupFindings(Node):
         if shared["publication_only"]:
             return {}
         filtered = []
-        live = ensure_fresh(shared["members"], shared["token"])
+        live = ensure_fresh(shared["members"], shared["token"], shared["callback"])
         for member in shared["members"]:
             mid = member["mergeRequestId"]
             member_shared = shared["prepared"][mid]

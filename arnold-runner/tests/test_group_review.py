@@ -85,7 +85,7 @@ def test_freshness_checks_all_diff_revisions_and_not_only_head():
     mr = SimpleNamespace(state="opened", target_branch="main", diff_refs=dict(
         base_sha="changed", start_sha=member["startSha"], head_sha=member["headSha"]))
     with patch.object(group, "member_mr", return_value=mr), pytest.raises(group.StaleRun):
-        group.ensure_fresh([member], "token")
+        group.ensure_fresh([member], "token", Mock())
 
 
 def callback():
@@ -112,6 +112,16 @@ def test_failed_member_withholds_publication_and_cleans_workspace():
     assert not roots[0].exists()
     assert cb.update.call_args.args[0] == "failed"
     assert cb.update.call_args.args[1]["gitlab:2:1"] == "failed"
+
+
+def test_missing_gitlab_credential_reports_failure_to_arnold(monkeypatch):
+    monkeypatch.setenv("SCM_GITHUB_TOKEN", "github-only")
+    cb = callback()
+    with pytest.raises(group.MissingCredentials):
+        group_main.execute(cb, None)
+    assert cb.update.call_args.args[0] == "failed"
+    assert "GITLAB_ACCESS_TOKEN" in cb.update.call_args.args[3]
+    cb.github_token.assert_not_called()
 
 
 def test_repeated_worker_claim_failure_never_starts_work():
@@ -190,30 +200,41 @@ def test_comment_url_ignores_links_outside_the_member():
 
 
 def test_member_credentials_expose_the_repository_token_and_restore_the_job_token(monkeypatch):
-    monkeypatch.setenv("SCM_GITHUB_TOKENS", json.dumps({"1": "ghs_repo1"}))
     monkeypatch.setenv("SCM_GITHUB_TOKEN", "ghs_job")
+    cb = Mock()
+    cb.github_token.side_effect = ("ghs_repo1", "ghs_repo2", "ghs_refreshed")
     gh_member, other = github_members()
-    with group.member_credentials(gh_member):
+    with group.member_credentials(gh_member, "gitlab-token", cb):
         assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_repo1"
     assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_job"
-    with group.member_credentials(other):
-        assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_job"
+    with group.member_credentials(other, "gitlab-token", cb):
+        assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_repo2"
     monkeypatch.delenv("SCM_GITHUB_TOKEN")
-    with group.member_credentials(gh_member):
-        assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_repo1"
+    with group.member_credentials(gh_member, "gitlab-token", cb):
+        assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_refreshed"
     assert "SCM_GITHUB_TOKEN" not in group.os.environ
 
 
-def test_member_credentials_leave_gitlab_members_alone(monkeypatch):
-    monkeypatch.setenv("SCM_GITHUB_TOKENS", json.dumps({"1": "ghs_repo1"}))
-    monkeypatch.delenv("SCM_GITHUB_TOKEN", raising=False)
-    with group.member_credentials(members()[0]):
-        assert "SCM_GITHUB_TOKEN" not in group.os.environ
+def test_member_credentials_do_not_fall_back_to_gitlab_for_github(monkeypatch):
+    monkeypatch.setenv("SCM_GITHUB_TOKEN", "wrong-repository")
+    cb = Mock()
+    cb.github_token.return_value = None
+    with pytest.raises(group.MissingCredentials), group.member_credentials(github_members()[0], "gitlab", cb):
+        pytest.fail("No token was issued for this repository")
+
+
+def test_member_credentials_reject_mismatched_forge_before_releasing_any_token():
+    member = {**github_members()[0], "webUrl": "https://gitlab.example/team/repo"}
+    cb = Mock()
+    with pytest.raises(ValueError, match="forge or URL"), group.member_credentials(member, "gitlab", cb):
+        pytest.fail("The member URL does not match its forge")
+    cb.github_token.assert_not_called()
 
 
 def test_member_mr_connects_with_the_member_repository_token(monkeypatch):
-    monkeypatch.setenv("SCM_GITHUB_TOKENS", json.dumps({"1": "ghs_repo1"}))
     monkeypatch.delenv("SCM_GITHUB_TOKEN", raising=False)
+    cb = Mock()
+    cb.github_token.return_value = "ghs_repo1"
     seen = {}
 
     def connect(url, private_token=None, timeout=None):
@@ -223,7 +244,7 @@ def test_member_mr_connects_with_the_member_repository_token(monkeypatch):
         return client
 
     with patch.object(group.scm, "connect", side_effect=connect):
-        assert group.member_mr(github_members()[0], None) == "pr"
+        assert group.member_mr(github_members()[0], None, cb) == "pr"
     assert seen["token"] == "ghs_repo1"
 
 

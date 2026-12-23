@@ -63,6 +63,12 @@ public class ForgeProjectResolver {
     }
 
     public static class Inaccessible extends RuntimeException {
+        public Inaccessible() {
+        }
+
+        private Inaccessible(ArnoldError cause) {
+            super(cause);
+        }
     }
 
     public CatalogDetails resolve(final VersionControlProviderType provider, final String repositoryId,
@@ -72,16 +78,21 @@ public class ForgeProjectResolver {
 
     public CatalogDetails resolve(final VersionControlProviderType provider, final String repositoryId,
                                   final String path, final String userId) {
-        return resolve(provider, repositoryId, path, userId, true);
+        return resolveWithUsers(provider, repositoryId, path, userId == null ? List.of() : List.of(userId));
     }
 
     public CatalogDetails resolveAncestry(final VersionControlProviderType provider, final String repositoryId,
-                                          final String path, final String userId) {
-        return resolve(provider, repositoryId, path, userId, false);
+                                          final String path, final List<String> userIds) {
+        return resolve(provider, repositoryId, path, userIds, false);
+    }
+
+    public CatalogDetails resolveWithUsers(final VersionControlProviderType provider, final String repositoryId,
+                                           final String path, final List<String> userIds) {
+        return resolve(provider, repositoryId, path, userIds, true);
     }
 
     private CatalogDetails resolve(final VersionControlProviderType provider, final String repositoryId,
-                                   final String path, final String userId, final boolean includeTeams) {
+                                   final String path, final List<String> userIds, final boolean includeTeams) {
         final long id = Long.parseLong(repositoryId);
         try {
             if (provider == GITHUB) {
@@ -94,22 +105,31 @@ public class ForgeProjectResolver {
             if (gl == null) {
                 throw new Inaccessible();
             }
+            ArnoldError denied = null;
             if (gl.serviceToken() != null && !gl.serviceToken().isBlank()) {
                 try {
                     return gitlab(id, gl.serviceToken());
                 } catch (ArnoldError e) {
-                    if (userId == null || !denied(e)) {
+                    if (!denied(e)) {
                         throw e;
                     }
+                    denied = e;
                 }
             }
-            if (userId == null) {
-                throw new Inaccessible();
+            for (final var userId : userIds) {
+                try {
+                    return gitlab(id, oauth.get().validCredential(userId).accessToken());
+                } catch (ArnoldError e) {
+                    if (!denied(e)) {
+                        throw e;
+                    }
+                    denied = e;
+                }
             }
-            return gitlab(id, oauth.get().validCredential(userId).accessToken());
+            throw new Inaccessible(denied);
         } catch (ArnoldError e) {
             if (denied(e)) {
-                throw new Inaccessible();
+                throw new Inaccessible(e);
             }
             throw e;
         }
