@@ -16,8 +16,6 @@
 
 package com.phonepe.arnold.core.runner;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.phonepe.arnold.core.provider.github.GitHubIntegration;
 import com.phonepe.arnold.core.services.AnalysisExecutionService.PreparedSelection;
 import com.phonepe.arnold.core.services.RunnerDispatcher;
@@ -28,7 +26,6 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * Adds execution credentials to a job and submits it to the configured runner mode.
@@ -39,8 +36,6 @@ public class RunnerDispatcherImpl implements RunnerDispatcher {
 
     private final RunnerBackends backends;
     static final String SCM_GITHUB_TOKEN = "SCM_GITHUB_TOKEN";
-    static final String SCM_GITHUB_TOKENS = "SCM_GITHUB_TOKENS";
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final CopilotExecutionService copilot;
     private final GitHubIntegration github;
@@ -67,7 +62,6 @@ public class RunnerDispatcherImpl implements RunnerDispatcher {
         final var variables = new HashMap<>(selection == null
                 ? copilot.pipelineVariables(original) : copilot.pipelineVariables(original, selection));
         addGitHubToken(variables);
-        addGroupGitHubTokens(variables);
         try {
             return backends.get().submit(variables);
         } catch (RuntimeException failure) {
@@ -86,42 +80,14 @@ public class RunnerDispatcherImpl implements RunnerDispatcher {
             return;
         }
         final var url = variables.getOrDefault("MR_LINK", variables.get("MR_URL"));
+        if (url == null) {
+            return;
+        }
         try {
             github.installationTokenForPullRequest(url).ifPresent(token -> variables.put(SCM_GITHUB_TOKEN, token));
         } catch (RuntimeException failure) {
             log.warn("Could not mint a GitHub installation token for the runner job; the runner's own token is used",
                     failure);
-        }
-    }
-
-    /**
-     * Group members can live in repositories of different installations, so each repository gets its own token.
-     */
-    private void addGroupGitHubTokens(final Map<String, String> variables) {
-        final var pullRequests = variables.remove(GROUP_PULL_REQUESTS);
-        if (github == null || pullRequests == null) {
-            return;
-        }
-        final var tokens = new TreeMap<String, String>();
-        for (final var entry : pullRequests.split("\n")) {
-            final var separator = entry.indexOf('=');
-            if (separator <= 0 || tokens.containsKey(entry.substring(0, separator))) {
-                continue;
-            }
-            try {
-                github.installationTokenForPullRequest(entry.substring(separator + 1))
-                        .ifPresent(token -> tokens.put(entry.substring(0, separator), token));
-            } catch (RuntimeException failure) {
-                log.warn("Could not mint a GitHub installation token for a group member repository", failure);
-            }
-        }
-        if (tokens.isEmpty()) {
-            return;
-        }
-        try {
-            variables.put(SCM_GITHUB_TOKENS, MAPPER.writeValueAsString(tokens));
-        } catch (JsonProcessingException impossible) {
-            throw new IllegalStateException(impossible);
         }
     }
 

@@ -17,24 +17,18 @@
 package com.phonepe.arnold.core.runner;
 
 import com.phonepe.arnold.core.provider.github.GitHubIntegration;
-import com.phonepe.arnold.core.services.RunnerDispatcher;
 import com.phonepe.arnold.core.services.copilot.CopilotExecutionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.Map;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.*;
 
 class RunnerDispatcherImplTest {
-    private static final String PR_1 = "https://github.com/acme/api/pull/1";
-    private static final String PR_2 = "https://github.com/acme/api/pull/2";
-    private static final String PR_3 = "https://github.com/other/web/pull/3";
-
     private RunnerBackend backend;
     private GitHubIntegration github;
     private RunnerDispatcherImpl dispatcher;
@@ -58,33 +52,10 @@ class RunnerDispatcherImplTest {
     }
 
     @Test
-    void testSubmit_shouldMintOneTokenPerRepository_whenGroupHasGitHubMembers() {
-        when(github.installationTokenForPullRequest(PR_1)).thenReturn(Optional.of("token-api"));
-        when(github.installationTokenForPullRequest(PR_3)).thenReturn(Optional.of("token-web"));
-
-        dispatcher.submit(Map.of("WORKFLOW", "group_review",
-                RunnerDispatcher.GROUP_PULL_REQUESTS, "10=" + PR_1 + "\n10=" + PR_2 + "\n20=" + PR_3));
-
-        final var variables = submitted();
-        assertEquals("{\"10\":\"token-api\",\"20\":\"token-web\"}", variables.get(RunnerDispatcherImpl.SCM_GITHUB_TOKENS));
-        assertFalse(variables.containsKey(RunnerDispatcher.GROUP_PULL_REQUESTS));
-        verify(github, never()).installationTokenForPullRequest(PR_2);
-    }
-
-    @Test
-    void testSubmit_shouldSkipRepository_whenTokenCannotBeMinted() {
-        when(github.installationTokenForPullRequest(PR_1)).thenThrow(new IllegalStateException("not installed"));
-        when(github.installationTokenForPullRequest(PR_3)).thenReturn(Optional.of("token-web"));
-
-        dispatcher.submit(Map.of(RunnerDispatcher.GROUP_PULL_REQUESTS, "10=" + PR_1 + "\n20=" + PR_3));
-
-        assertEquals("{\"20\":\"token-web\"}", submitted().get(RunnerDispatcherImpl.SCM_GITHUB_TOKENS));
-    }
-
-    @Test
-    void testSubmit_shouldNotAddTokens_whenJobHasNoGroupPullRequests() {
-        dispatcher.submit(Map.of("WORKFLOW", "group_review"));
-
-        assertFalse(submitted().containsKey(RunnerDispatcherImpl.SCM_GITHUB_TOKENS));
+    void testSubmit_shouldNotMintTokensForGroupJob() {
+        final var variables = Map.of("WORKFLOW", "group_review", "ARNOLD_RUN_ID", "run", "EXECUTION_ID", "exec");
+        dispatcher.submit(variables);
+        assertEquals(variables, submitted());
+        verifyNoInteractions(github);
     }
 }

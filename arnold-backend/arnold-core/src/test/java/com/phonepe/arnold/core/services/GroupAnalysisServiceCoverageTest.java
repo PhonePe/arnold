@@ -221,7 +221,7 @@ class GroupAnalysisServiceCoverageTest {
     }
 
     @Test
-    void testStart_shouldPassPullRequestsForTokens_whenGroupIsOnGitHub() {
+    void testStart_shouldDispatchOnlyExecutionIdentity_whenGroupIsOnGitHub() {
         stubLiveMembers(List.of("github:42:1", "github:42:2"));
         when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of());
         when(store.list()).thenReturn(List.of());
@@ -230,26 +230,10 @@ class GroupAnalysisServiceCoverageTest {
             return null;
         }).when(store).create(any(GroupAnalysisRun.class));
 
-        service.start("owner", GROUP, new StartRequest(null, null, null, null, null));
+        final var run = service.start("owner", GROUP, new StartRequest(null, null, null, null, null));
 
-        verify(pipelines).submit(argThat(variables -> "group_review".equals(variables.get("WORKFLOW"))
-                && ("42=https://github.com/team/api/pull/1\n42=https://github.com/team/api/pull/2")
-                .equals(variables.get(RunnerDispatcher.GROUP_PULL_REQUESTS))));
-    }
-
-    @Test
-    void testStart_shouldNotPassPullRequests_whenGroupIsOnGitLab() {
-        stubLiveMembers();
-        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of());
-        when(store.list()).thenReturn(List.of());
-        doAnswer(call -> {
-            saved.set(call.getArgument(0));
-            return null;
-        }).when(store).create(any(GroupAnalysisRun.class));
-
-        service.start("owner", GROUP, new StartRequest(null, null, null, null, null));
-
-        verify(pipelines).submit(argThat(variables -> !variables.containsKey(RunnerDispatcher.GROUP_PULL_REQUESTS)));
+        verify(pipelines).submit(Map.of("WORKFLOW", "group_review", "ARNOLD_RUN_ID", run.runId(),
+                "EXECUTION_ID", run.executionId()));
     }
 
     @Test
