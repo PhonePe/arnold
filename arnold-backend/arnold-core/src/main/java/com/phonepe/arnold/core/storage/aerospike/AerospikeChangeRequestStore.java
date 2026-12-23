@@ -92,7 +92,7 @@ public class AerospikeChangeRequestStore extends AerospikeStore<ChangeRequestRec
         return super.recordDetails(change, refs);
     }
 
-    public void processCatalogPending(int limit, Consumer<ChangeRequestRecord> observe) {
+    public boolean processCatalogPending(int limit, PartitionFilter cursor, Consumer<ChangeRequestRecord> observe) {
         final String bin = storeSetting.refIdSetting().refIdBin();
         final var query = new Statement();
         query.setNamespace(namespaceSet.namespace());
@@ -100,12 +100,17 @@ public class AerospikeChangeRequestStore extends AerospikeStore<ChangeRequestRec
         query.setFilter(Filter.contains(bin, IndexCollectionType.LIST, PENDING));
         query.setBinNames(storeSetting.dataBin());
         query.setMaxRecords(limit);
-        try (final var rows = client.query(null, query)) {
+        try (final var rows = client.queryPartitions(null, query, cursor)) {
             while (rows.next()) {
                 final var key = rows.getKey();
                 final var record = rows.getRecord();
                 // An unreadable record is still acknowledged so it cannot stall the queue; its next write re-marks it.
-                readable(key, record).ifPresent(observe);
+                try {
+                    readable(key, record).ifPresent(observe);
+                } catch (RuntimeException failure) {
+                    log.warn("Catalog observation failed for {}; leaving it pending", key, failure);
+                    continue;
+                }
                 final var ack = new WritePolicy(client.getWritePolicyDefault());
                 ack.recordExistsAction = RecordExistsAction.UPDATE_ONLY;
                 ack.generationPolicy = GenerationPolicy.EXPECT_GEN_EQUAL;
@@ -122,5 +127,6 @@ public class AerospikeChangeRequestStore extends AerospikeStore<ChangeRequestRec
                 }
             }
         }
+        return cursor.isDone();
     }
 }

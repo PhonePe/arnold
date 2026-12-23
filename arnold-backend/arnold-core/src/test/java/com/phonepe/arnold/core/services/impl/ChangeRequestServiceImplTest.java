@@ -52,6 +52,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -125,6 +126,32 @@ class ChangeRequestServiceImplTest {
         when(previous.createdAt()).thenReturn(100L);
         assertEquals(false, service.synchronize(incoming));
         verify(changeRequestStore).checkAndUpdate(incoming, 1L);
+    }
+
+    @Test
+    void testSynchronize_shouldRetainDistinctCatalogUsers_whenRevisionsAreEqualOrStale() throws Exception {
+        final var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        final var initial = mapper.readValue("""
+                {"id":"gitlab:10:12","provider":"GITLAB","catalogUserId":"alice",
+                 "title":"current","providerUpdatedAt":20}
+                """, ChangeRequestRecord.class);
+        final var stale = mapper.readValue("""
+                {"id":"gitlab:10:12","provider":"GITLAB","catalogUserId":"carol",
+                 "title":"stale","providerUpdatedAt":10}
+                """, ChangeRequestRecord.class);
+        final var saved = new AtomicReference<>(initial);
+        when(changeRequestStore.getWithVersion(initial.id()))
+                .thenAnswer(call -> Optional.of(Versioned.of(saved.get(), 1L)));
+        doAnswer(call -> {
+            saved.set(call.getArgument(0));
+            return null;
+        }).when(changeRequestStore).checkAndUpdate(any(), eq(1L));
+
+        assertTrue(service.synchronize(initial.withCatalogUserId("bob")));
+        assertFalse(service.synchronize(stale));
+        assertEquals(20, saved.get().providerUpdatedAt());
+        assertEquals("current", saved.get().title());
+        assertEquals(java.util.Set.of("alice", "bob", "carol"), java.util.Set.copyOf(saved.get().catalogUserIds()));
     }
 
     @Test
