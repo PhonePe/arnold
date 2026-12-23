@@ -270,14 +270,14 @@ function AnalyzeContent() {
     const { signal } = controller;
     (async () => {
       const result = await fetchMergeRequestGroups({ signal });
-      let nextGroups = result.groups;
-      // A deep-linked group may not be in the caller's own list (e.g. shared with them).
-      if (initialGroupId && !nextGroups.some((item) => item.id === initialGroupId)) {
-        nextGroups = [...nextGroups, await fetchMergeRequestGroup(initialGroupId, { signal })];
-      }
       if (signal.aborted) return;
-      setGroups(nextGroups);
+      setGroups(result.groups);
       setGroupError(null);
+      // A deep-linked group may not be in the caller's own list (e.g. shared with them).
+      if (initialGroupId && !result.groups.some((item) => item.id === initialGroupId)) {
+        const linked = await fetchMergeRequestGroup(initialGroupId, { signal });
+        if (!signal.aborted) setGroups((current) => current.some((item) => item.id === linked.id) ? current : [...current, linked]);
+      }
     })().catch((nextError) => !signal.aborted && setGroupError(nextError));
     return () => controller.abort();
   }, [scope, initialGroupId]);
@@ -671,7 +671,7 @@ function AnalyzeContent() {
             </div>
             {scope === 'group' ? <div className="grid gap-3">
               {!groups && !groupError ? <LoadingState label="Loading review groups" /> : null}
-              {groupError ? <ErrorState title="Could not load review groups" error={groupError} /> : null}
+              {groupError ? <ErrorState title={groups ? 'Could not open linked group' : 'Could not load review groups'} error={groupError} /> : null}
               {groups ? <select aria-label="Review group" className="h-10 border border-border-2 bg-surface-2 px-3 text-sm text-fg" value={groupId} onChange={(event) => { setGroupId(event.target.value); setReusedRunId(null); }}><option value="">Select a group</option>{groups.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.members.length} MRs</option>)}</select> : null}
               {groups?.length === 0 ? <p className="text-sm text-muted">No review groups yet. Create one below.</p> : null}
               {groups ? composerOpen ? <GroupComposer onClose={() => setComposerOpen(false)} onCreated={(result) => {

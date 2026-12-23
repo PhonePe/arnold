@@ -187,7 +187,7 @@ export function mapUserMergeRequestPageResponse(response) {
   };
 }
 
-function mapMergeRequestGroupResponse(response) {
+export function mapMergeRequestGroupResponse(response) {
   if (!response || !Array.isArray(response.members)) invalid();
   return {
     id: requiredString(response.id),
