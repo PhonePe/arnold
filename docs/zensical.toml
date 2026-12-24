@@ -55,6 +55,7 @@ nav = [
   ]},
   {"Development" = [
       {"Building from source" = "development/building.md"},
+      {"Server plugins" = "development/plugins.md"},
       {"Runner workflows (CLI)" = "development/runner-cli.md"},
       {"Writing docs" = "development/docs.md"}
   ]}

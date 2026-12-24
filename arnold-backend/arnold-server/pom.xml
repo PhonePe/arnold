@@ -5,7 +5,7 @@
     <parent>
         <groupId>com.phonepe.arnold</groupId>
         <artifactId>arnold</artifactId>
-        <version>1.0.0</version>
+        <version>1.0.1</version>
     </parent>
 
     <artifactId>arnold-server</artifactId>
@@ -13,6 +13,11 @@
     <description>Dropwizard application that runs the Arnold backend</description>
 
     <dependencies>
+        <dependency>
+            <groupId>com.phonepe.arnold</groupId>
+            <artifactId>arnold-plugin-api</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <dependency>
             <groupId>com.phonepe.arnold</groupId>
             <artifactId>arnold-models</artifactId>
@@ -278,7 +283,7 @@
         <profile>
             <id>local</id>
             <properties>
-                <project.version>1.0.0</project.version>
+                <project.version>1.0.1</project.version>
                 <build.number>0</build.number>
                 <build.revision>local-dev</build.revision>
             </properties>

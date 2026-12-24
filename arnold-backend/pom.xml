@@ -5,7 +5,7 @@
     <groupId>com.phonepe.arnold</groupId>
     <artifactId>arnold</artifactId>
     <packaging>pom</packaging>
-    <version>1.0.0</version>
+    <version>1.0.1</version>
     <name>Arnold</name>
     <description>AI-driven code review platform for GitHub and GitLab</description>
     <url>https://github.com/PhonePe/arnold</url>
@@ -56,9 +56,11 @@
 
 
     <modules>
+        <module>arnold-plugin-api</module>
         <module>arnold-models</module>
         <module>arnold-core</module>
         <module>arnold-server</module>
+        <module>plugins/auth-example</module>
     </modules>
 
     <properties>

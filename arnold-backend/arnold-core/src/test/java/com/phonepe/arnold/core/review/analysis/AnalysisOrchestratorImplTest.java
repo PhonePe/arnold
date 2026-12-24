@@ -18,6 +18,8 @@ package com.phonepe.arnold.core.review.analysis;
 
 import com.phonepe.arnold.core.services.impl.ProjectionQueue;
 import com.livetheoogway.crudstore.core.Versioned;
+import com.phonepe.arnold.core.events.ArnoldSignal;
+import com.phonepe.arnold.core.events.ExportEvent;
 import com.phonepe.arnold.core.model.analysis.AnalysisRun;
 import com.phonepe.arnold.core.model.analysis.PersonaReviewResult;
 import com.phonepe.arnold.core.model.events.NotificationRequested;
@@ -177,6 +179,18 @@ class AnalysisOrchestratorImplTest {
     }
 
     @Test
+    void testRecordPersonaCompletion_shouldNotify_whenExporterFails() {
+        stored.set(new AnalysisRun("run", "gitlab:42:12", List.of("improve"), "user-1", "running", Map.of(), 1, 1));
+        doThrow(new IllegalStateException("Exporter unavailable")).when(signals).publish(any(ExportEvent.class));
+
+        orchestrator.recordPersonaCompletion("gitlab:42:12",
+                new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED, null));
+
+        assertEquals("completed", stored.get().status());
+        verify(signals).publish(any(NotificationRequested.class));
+    }
+
+    @Test
     void testRecordPersonaCompletion_shouldRetryNotification_whenDeliveryFailsAfterCompletion() {
         stored.set(new AnalysisRun("run", "gitlab:42:12", List.of("improve"), "user-1", "running", Map.of(), 1, 1));
         final var result = new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED, null);
@@ -188,9 +202,13 @@ class AnalysisOrchestratorImplTest {
         final var completed = stored.get();
         orchestrator.recordPersonaCompletion("gitlab:42:12", result);
 
-        final var notifications = org.mockito.ArgumentCaptor.forClass(NotificationRequested.class);
-        verify(signals, times(2)).publish(notifications.capture());
-        assertEquals(notifications.getAllValues().get(0).id(), notifications.getAllValues().get(1).id());
+        final var emitted = org.mockito.ArgumentCaptor.forClass(ArnoldSignal.class);
+        verify(signals, times(3)).publish(emitted.capture());
+        final var events = emitted.getAllValues();
+        final var exported = (ExportEvent) events.get(0);
+        assertEquals("arnold.analysis.completed", exported.type());
+        assertEquals(Map.of("runId", "run"), exported.data());
+        assertEquals(((NotificationRequested) events.get(1)).id(), ((NotificationRequested) events.get(2)).id());
         assertEquals(completed, stored.get());
         verify(runStore).checkAndUpdate(any(AnalysisRun.class), any());
         verify(stateMachine).tryFire(anyString(), any());

@@ -19,6 +19,7 @@ package com.phonepe.arnold.core.guice;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.google.inject.AbstractModule;
 import com.google.inject.multibindings.Multibinder;
+import com.google.inject.multibindings.OptionalBinder;
 import com.google.inject.Provides;
 import com.google.inject.name.Named;
 import com.phonepe.arnold.core.AsyncExecutorConfig;
@@ -114,8 +115,9 @@ public class CoreModule extends AbstractModule {
 
     @Override
     protected void configure() {
-        bind(ScmMetadataService.class).to(GitLabScmMetadataService.class);
-        bind(ModelCatalog.class).to(OpenAiCompatibleModelCatalog.class);
+        // Defaults that plugins may replace with OptionalBinder#setBinding.
+        OptionalBinder.newOptionalBinder(binder(), ScmMetadataService.class).setDefault().to(GitLabScmMetadataService.class);
+        OptionalBinder.newOptionalBinder(binder(), ModelCatalog.class).setDefault().to(OpenAiCompatibleModelCatalog.class);
         bind(UserService.class).to(UserServiceImpl.class);
         bind(ChangeRequestService.class).to(ChangeRequestServiceImpl.class);
         bind(UserMergeRequestService.class).to(UserMergeRequestServiceImpl.class);

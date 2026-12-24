@@ -15,7 +15,9 @@ defaults come from `arnold-backend/arnold-server/config/local.yml`.
 | `ARNOLD_DEV_AUTH` | B | `true` | Development authentication. **Must be `false` in production** |
 | `ARNOLD_ADMINS` | B | | Emails or user ids granted `superadmin`, comma-separated |
 | `ARNOLD_ALLOW_DEV_AUTH` | U | | Must be `true` for the UI to start with `auth.mode: dev` |
-| `ARNOLD_AUTH_MODE` | U | `oauth` | Overrides `auth.mode` (`oauth` / `dev`) |
+| `ARNOLD_AUTH_MODE` | U | `oauth` | Overrides `auth.mode` (`oauth` / `dev` / `adapter`) |
+| `ARNOLD_UI_CONFIG_PROVIDER` | U | | Absolute path of a module that returns the UI's YAML configuration (container startup) |
+| `ARNOLD_DEV_ORIGINS` | U | | Extra hostnames allowed to load dev-server assets, comma-separated (`pnpm dev` only) |
 | `ARNOLD_UI_JWT_SECRET` | B, U | dev value | Session JWT secret shared by UI and backend, ≥ 32 bytes |
 | `ARNOLD_RUNNER_API_KEY` | B, R | | Shared key runners use for the backend |
 | `ARNOLD_CREDENTIAL_ENCRYPTION_KEY` | B | | Base64 32-byte key for stored GitLab/GitHub tokens; required before connecting a provider |
@@ -24,7 +26,8 @@ defaults come from `arnold-backend/arnold-server/config/local.yml`.
 
 | Variable | Read by | Default | Purpose |
 |---|---|---|---|
-| `AEROSPIKE_HOSTS` | B | `localhost` | Aerospike seed hosts, comma-separated (port 3000) |
+| `AEROSPIKE_HOSTS` | B | `localhost` | Aerospike seed hosts, comma-separated |
+| `AEROSPIKE_PORT` | B | `3000` | Aerospike port |
 | `ELASTIC_ENABLED` | B | `false` | Enable the optional Elasticsearch analytics store |
 | `ELASTIC_HOST` | B | `localhost` | Elasticsearch host |
 | `ELASTIC_PORT` | B | `9200` | |

@@ -17,6 +17,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const path = require('node:path');
 
 const SESSION_COOKIE = 'arnold_session';
 const FLOW_COOKIE = 'arnold_auth_flow';
@@ -219,6 +220,22 @@ const PROVIDER_FACTORIES = { oidc: oidcProvider, github: githubProvider };
  */
 function createAuth(settings) {
   const mode = settings.mode || 'oauth';
+  if (mode === 'adapter') {
+    if (typeof settings.adapter !== 'string' || !path.isAbsolute(settings.adapter)) {
+      throw new Error('auth.adapter must be an absolute module path');
+    }
+    const factory = require(settings.adapter);
+    if (typeof factory !== 'function') throw new Error('auth.adapter must export a factory');
+    const adapter = factory(settings.adapterConfig || {});
+    const auth = { mode };
+    for (const method of ['routes', 'guardPage', 'guardApi']) {
+      if (typeof adapter?.[method] !== 'function') {
+        throw new Error(`auth.adapter must implement ${method}`);
+      }
+      auth[method] = adapter[method].bind(adapter);
+    }
+    return auth;
+  }
   const publicUrl = (settings.publicUrl || 'http://localhost:3000').replace(/\/$/, '');
   const secure = settings.secureCookies ?? publicUrl.startsWith('https://');
   const sessionTtl = settings.sessionTtlSeconds || 12 * 3600;

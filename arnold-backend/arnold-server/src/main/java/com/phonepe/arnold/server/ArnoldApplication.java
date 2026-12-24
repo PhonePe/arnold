@@ -28,6 +28,8 @@ import com.phonepe.arnold.core.ArnoldCoreConfiguration;
 import com.phonepe.arnold.core.utils.MapperUtils;
 import com.phonepe.arnold.server.aerospike.AerospikeModule;
 import com.phonepe.arnold.server.module.ServerModule;
+import com.phonepe.arnold.server.plugin.PluginModule;
+import com.phonepe.arnold.server.plugin.Plugins;
 import in.vectorpro.dropwizard.swagger.SwaggerBundle;
 import in.vectorpro.dropwizard.swagger.SwaggerBundleConfiguration;
 import io.appform.functionmetrics.FunctionMetricsManager;
@@ -47,6 +49,15 @@ public class ArnoldApplication extends BaseApplication<ArnoldConfiguration> {
     public static final String APP_NAME = "arnold";
 
     private final AtomicReference<ArnoldConfiguration> configuration = new AtomicReference<>();
+    private final Plugins plugins;
+
+    public ArnoldApplication() {
+        this(Plugins.discover());
+    }
+
+    ArnoldApplication(final Plugins plugins) {
+        this.plugins = plugins;
+    }
 
     public static void main(String[] args) throws Exception {
         new ArnoldApplication().run(args);
@@ -60,7 +71,8 @@ public class ArnoldApplication extends BaseApplication<ArnoldConfiguration> {
     @Override
     public void initialize(final Bootstrap<ArnoldConfiguration> bootstrap) {
         bootstrap.setConfigurationSourceProvider(new SubstitutingSourceProvider(
-                bootstrap.getConfigurationSourceProvider(), new EnvironmentVariableSubstitutor(false)));
+                plugins.configurationSource(bootstrap.getConfigurationSourceProvider()),
+                new EnvironmentVariableSubstitutor(false)));
 
         bootstrap.addBundle(new ConfiguredBundle<>() {
             @Override
@@ -86,7 +98,8 @@ public class ArnoldApplication extends BaseApplication<ArnoldConfiguration> {
                 Stream.concat(serviceBundle.packageNameList(), Stream.of(getClass().getPackage().getName()))
                         .toArray(String[]::new),
                 Stream.concat(serviceBundle.modules(bootstrap),
-                              Stream.of(new ServerModule(columbusBundle), new AerospikeModule()))
+                              Stream.of(new ServerModule(columbusBundle), new AerospikeModule(),
+                                        new PluginModule(plugins)))
                         .toArray(Module[]::new));
         bootstrap.addBundle(guiceBundle);
     }
