@@ -44,8 +44,13 @@ import org.mockito.ArgumentCaptor;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
@@ -66,6 +71,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -194,6 +201,80 @@ class GitHubClientTest {
         verify(importer).reconcileQueues(Set.of());
         verify(integration).client();
         verifyNoMoreInteractions(importer, integration);
+    }
+
+    @Test
+    void testOnboarding_shouldRetryBoundedTimes_whenImportIsRateLimited() throws Exception {
+        final var integration = mock(GitHubIntegration.class);
+        when(integration.withUserToken(eq("u"), any())).thenThrow(ArnoldError.raise(ArnoldErrorCode.CLIENT_FAILURE)
+                .context(Map.of("httpStatus", 403, "rateLimited", true)).build());
+        final var executor = Executors.newSingleThreadScheduledExecutor();
+        try {
+            final var service = new GitHubOnboardingService(integration, mock(RepositoryChangeRequestImporter.class),
+                    new ArnoldCoreConfiguration(), executor);
+            service.retryDelayMs = 1;
+            service.schedule("u");
+
+            verify(integration, timeout(5_000).times(3)).withUserToken(eq("u"), any());
+            Thread.sleep(100);
+            verify(integration, times(3)).withUserToken(eq("u"), any());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void testOnboarding_shouldHonorResetAndResumeUnprocessedPullRequest_whenRateLimited() {
+        final var searches = "/api/v3/search/issues";
+        final var first = "/api/v3/repos/acme/api/pulls/7";
+        final var second = "/api/v3/repos/acme/api/pulls/8";
+        final var reset = System.currentTimeMillis() / 1000 + 420;
+        server.stubFor(get(urlPathEqualTo(searches)).willReturn(aResponse().withBody("{\"items\":[]}")));
+        server.stubFor(get(urlPathEqualTo(searches)).withQueryParam("q", equalTo("is:pr reviewed-by:@me is:open"))
+                .willReturn(aResponse().withBody("""
+                        {"items":[{"html_url":"%s/acme/api/pull/7"},{"html_url":"%s/acme/api/pull/8"}]}
+                        """.formatted(server.baseUrl(), server.baseUrl()))));
+        server.stubFor(get(urlEqualTo(second)).willReturn(aResponse().withStatus(403)
+                .withHeader("X-RateLimit-Remaining", "0").withHeader("X-RateLimit-Reset", Long.toString(reset))));
+        final var integration = mock(GitHubIntegration.class);
+        when(integration.client()).thenReturn(client);
+        when(integration.installedOn("acme/api")).thenReturn(true);
+        when(integration.withUserToken(eq("u"), any())).thenAnswer(call -> {
+            final Function<VersionControlCredential, ?> action = call.getArgument(1);
+            return action.apply(CONNECTED);
+        });
+        final var importer = mock(RepositoryChangeRequestImporter.class);
+        final var executor = mock(ScheduledExecutorService.class);
+        when(executor.schedule(any(Runnable.class), eq(0L), eq(TimeUnit.MILLISECONDS))).thenAnswer(call -> {
+            call.<Runnable>getArgument(0).run();
+            return null;
+        });
+        final var service = new GitHubOnboardingService(integration, importer, new ArnoldCoreConfiguration(), executor);
+        service.schedule("u");
+
+        final var retry = ArgumentCaptor.forClass(Runnable.class);
+        verify(executor).schedule(retry.capture(),
+                org.mockito.ArgumentMatchers.longThat(delay -> delay > TimeUnit.MINUTES.toMillis(6)),
+                eq(TimeUnit.MILLISECONDS));
+        server.verify(1, getRequestedFor(urlEqualTo(second)));
+        server.stubFor(get(urlEqualTo(second)).willReturn(aResponse().withBody(PULL.formatted(server.baseUrl())
+                .replace("\"number\":7", "\"number\":8").replace("/pull/7", "/pull/8"))));
+        retry.getValue().run();
+        server.verify(8, getRequestedFor(urlPathEqualTo(searches)));
+        server.verify(1, getRequestedFor(urlEqualTo(first)));
+        server.verify(2, getRequestedFor(urlEqualTo(second)));
+        verify(integration).installedOn("acme/api");
+        verify(importer, times(2)).upsert(any(), any(), eq(2L));
+    }
+
+    @Test
+    void testClient_shouldExposeRetryAfterWithoutImmediateRetry_whenSecondaryRateLimited() {
+        final var path = "/api/v3/repos/acme/api/pulls/7";
+        server.stubFor(get(urlEqualTo(path)).willReturn(aResponse().withStatus(429).withHeader("Retry-After", "90")));
+        final var error = assertThrows(ArnoldError.class,
+                () -> client.resolvePullRequest(server.baseUrl() + "/acme/api/pull/7", "user-token"));
+        assertEquals(91_000L, error.getContext().get(GitHubClient.RETRY_AT_MILLIS));
+        server.verify(1, getRequestedFor(urlEqualTo(path)));
     }
 
     @Test

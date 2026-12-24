@@ -53,6 +53,7 @@ import com.phonepe.arnold.core.services.GitLabWebhookFanoutService;
 import com.phonepe.arnold.core.services.ModelCatalog;
 import com.phonepe.arnold.core.services.CommentService;
 import com.phonepe.arnold.core.provider.VersionControlProvider;
+import com.phonepe.arnold.core.provider.github.GitHubOnboardingService;
 import com.phonepe.arnold.core.provider.gitlab.GitLabClient;
 import com.phonepe.arnold.core.provider.gitlab.GitLabClientImpl;
 import com.phonepe.arnold.core.provider.gitlab.GitLabProvider;
@@ -122,6 +123,7 @@ public class CoreModule extends AbstractModule {
         bind(ChangeRequestService.class).to(ChangeRequestServiceImpl.class);
         bind(UserMergeRequestService.class).to(UserMergeRequestServiceImpl.class);
         bind(UserSyncService.class).to(UserSyncServiceImpl.class);
+        bind(GitHubOnboardingService.class).asEagerSingleton();
         bind(ChangeRequestNotificationPublisher.class).to(ChangeRequestNotificationPublisherImpl.class);
         bind(ArnoldSignals.class).asEagerSingleton();
         bind(ArnoldSignalPublisher.class).to(ArnoldSignals.class);

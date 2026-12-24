@@ -71,18 +71,22 @@ class ForgeProjectResolverTest {
     void testResolve_shouldFollowOnlyOwningGitLabAncestors_whenObservedWithUserCredential() {
         when(oauth.validCredential("alice")).thenReturn(new VersionControlCredential(null, "alice", GITLAB, null,
                 "authorized", null, null, null, null, null, null, 0, 0));
+        when(oauth.validCredential("bob")).thenReturn(new VersionControlCredential(null, "bob", GITLAB, null,
+                "limited", null, null, null, null, null, null, 0, 0));
         ok("/api/v4/projects/17", """
                 {"id":17,"path_with_namespace":"acme/sub/repo","archived":true,
                  "namespace":{"id":2,"kind":"group","name":"Subgroup","full_path":"acme/sub","parent_id":1}}""");
         ok("/api/v4/groups/1?with_projects=false", """
                 {"id":1,"name":"Acme","full_path":"acme","parent_id":null}""");
-        final var result = resolver.resolve(GITLAB, "17", "ignored/old", "alice");
+        server.stubFor(get(urlEqualTo("/api/v4/projects/17")).withHeader("Authorization", equalTo("Bearer limited"))
+                .willReturn(aResponse().withStatus(403)));
+        final var result = resolver.resolveWithUsers(GITLAB, "17", "ignored/old", List.of("bob", "alice"));
         assertEquals("acme/sub/repo", result.path());
         assertEquals(Boolean.TRUE, result.archived());
         assertEquals(ForgeGroup.key(GITLAB, "GITLAB_GROUP", "2"), result.ownerKey());
         assertEquals(result.groups().get(1).id(), result.groups().get(0).parentKey());
         assertNull(result.groups().get(1).parentKey());
-        assertEquals(2, server.getAllServeEvents().size());
+        assertEquals(3, server.getAllServeEvents().size());
     }
 
     @Test
@@ -118,6 +122,14 @@ class ForgeProjectResolverTest {
         server.stubFor(get(urlEqualTo(teams)).willReturn(aResponse().withStatus(403)
                 .withHeader("Retry-After", "60")));
         assertThrows(ArnoldError.class, () -> resolver.resolve(GITHUB, "17", "old/repo"));
+    }
+
+    @Test
+    void testResolve_shouldRejectDifferentRepositoryId_whenResolvingPathHint() {
+        when(github.installationToken("new/repo", 17)).thenReturn("authorized");
+        ok("/repositories/17", """
+                {"id":18,"full_name":"new/repo","owner":{"type":"User"}}""");
+        assertThrows(IllegalStateException.class, () -> resolver.resolve(GITHUB, "17", "new/repo"));
     }
 
     @Test

@@ -30,6 +30,7 @@ import javax.inject.Provider;
 import javax.inject.Singleton;
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Set;
 
 @Slf4j
@@ -49,11 +50,11 @@ public class ForgeCatalogService {
     }
 
     public void observe(ChangeRequestRecord change) {
-        observe(change, null);
+        observeWithUsers(change, change.catalogUserIds());
     }
 
-    public void observe(ChangeRequestRecord change, String observedUserId) {
-        final var seed = ForgeProject.observed(change, observedUserId);
+    public void observeWithUsers(ChangeRequestRecord change, List<String> observedUserIds) {
+        final var seed = ForgeProject.observed(change, observedUserIds);
         for (int attempt = 0; attempt < 8; attempt++) {
             final var current = projects.getWithVersion(seed.id());
             if (current.isEmpty()) {
@@ -68,7 +69,7 @@ public class ForgeCatalogService {
                 }
             }
             final var stored = current.get().value();
-            final var next = stored.refresh(change, System.currentTimeMillis() - DAY, observedUserId);
+            final var next = stored.refresh(change, System.currentTimeMillis() - DAY, observedUserIds);
             if (stored == next) {
                 return;
             }
@@ -103,8 +104,8 @@ public class ForgeCatalogService {
             ForgeProject next;
             boolean limited = false;
             try {
-                final var details = resolver.get().resolve(project.provider(), project.externalId(), project.path(),
-                        project.observedUserId());
+                final var details = resolver.get().resolveWithUsers(project.provider(), project.externalId(),
+                        project.lookupPath(), project.observedUserIds());
                 details.groups().forEach(groups::create);
                 next = project.resolved(details, now);
             } catch (RuntimeException failure) {
@@ -118,7 +119,7 @@ public class ForgeCatalogService {
                 long delay = inaccessible ? DAY : Math.min(DAY, 60_000L << project.failures());
                 next = project.retry(inaccessible, now + delay);
                 log.warn("Forge catalog lookup for {} deferred ({}), next attempt after {}",
-                        project.id(), next.status(), next.retryAt());
+                        project.id(), next.status(), next.retryAt(), failure);
             }
             try {
                 projects.checkAndUpdate(next, current.get().version());

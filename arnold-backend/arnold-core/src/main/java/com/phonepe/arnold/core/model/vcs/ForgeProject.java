@@ -25,41 +25,57 @@ import java.util.stream.Stream;
 public record ForgeProject(String id, VersionControlProviderType provider, String externalId,
                            String path, Boolean archived, String ownerKey, List<String> teamKeys,
                            boolean teamsComplete, long observedRevision, long resolvedAt,
-                           Status status, long retryAt, int failures, String observedUserId) implements Id {
+                           Status status, long retryAt, int failures, String observedUserId,
+                           String pathHint, long observedAt, List<String> observedUserIds) implements Id {
     public enum Status { PENDING, RESOLVED, INACCESSIBLE }
 
-    public static ForgeProject observed(ChangeRequestRecord change, String userId) {
-        final var id = change.provider().name().toLowerCase(Locale.ROOT) + ":" + change.repositoryId();
-        return new ForgeProject(id, change.provider(), change.repositoryId(), change.repositoryPath(),
-                null, null, List.of(), false, change.providerUpdatedAt(), 0, Status.PENDING, 0, 0, userId);
+    public ForgeProject {
+        observedUserIds = Stream.concat(Stream.of(observedUserId),
+                        observedUserIds == null ? Stream.empty() : observedUserIds.stream())
+                .filter(Objects::nonNull).distinct().toList();
     }
 
-    public ForgeProject refresh(ChangeRequestRecord change, long staleBefore, String userId) {
-        final boolean newer = change.providerUpdatedAt() > observedRevision;
-        final boolean newCredential = userId != null && (observedUserId == null || status == Status.INACCESSIBLE)
-                && !userId.equals(observedUserId);
-        // An MR contains a snapshot of the repo, not a version of its metadata.
-        final boolean updateSnapshot = newer && resolvedAt == 0 && change.repositoryPath() != null;
-        final String nextPath = updateSnapshot ? change.repositoryPath() : path;
-        final var nextStatus = newCredential || status == Status.RESOLVED && resolvedAt <= staleBefore
+    public static ForgeProject observed(ChangeRequestRecord change, List<String> userIds) {
+        final var id = change.provider().name().toLowerCase(Locale.ROOT) + ":" + change.repositoryId();
+        return new ForgeProject(id, change.provider(), change.repositoryId(), change.repositoryPath(),
+                null, null, List.of(), false, change.providerUpdatedAt(), 0, Status.PENDING, 0, 0, null,
+                null, change.lastSyncedAt(), userIds);
+    }
+
+    public String lookupPath() {
+        return pathHint == null ? path : pathHint;
+    }
+
+    public ForgeProject refresh(ChangeRequestRecord change, long staleBefore, List<String> userIds) {
+        final var candidates = Stream.concat(observedUserIds.stream(), userIds.stream()).distinct().toList();
+        final boolean newCredential = candidates.size() > observedUserIds.size();
+        // A PR revision orders that PR's fields, not repository paths observed on other PRs.
+        final boolean moved = change.lastSyncedAt() > observedAt && change.repositoryPath() != null
+                && !change.repositoryPath().isBlank() && !change.repositoryPath().equals(lookupPath());
+        final boolean retryNow = moved || newCredential && (status != Status.RESOLVED || observedUserIds.isEmpty());
+        final var nextStatus = retryNow || status == Status.RESOLVED && resolvedAt <= staleBefore
                 ? Status.PENDING : status;
-        if (nextStatus == status && !updateSnapshot && !newCredential) {
+        if (nextStatus == status && !moved && !newCredential) {
             return this;
         }
-        return new ForgeProject(id, provider, externalId, nextPath, archived, ownerKey, teamKeys, teamsComplete,
+        return new ForgeProject(id, provider, externalId, path,
+                archived, ownerKey, teamKeys, teamsComplete,
                 Math.max(observedRevision, change.providerUpdatedAt()), resolvedAt, nextStatus,
-                newCredential ? 0 : retryAt, newCredential ? 0 : failures, newCredential ? userId : observedUserId);
+                retryNow ? 0 : retryAt, retryNow ? 0 : failures, observedUserId,
+                moved ? change.repositoryPath() : pathHint, moved ? change.lastSyncedAt() : observedAt, candidates);
     }
 
     public ForgeProject resolved(CatalogDetails details, long now) {
         final var teams = details.teamsComplete() || !Objects.equals(ownerKey, details.ownerKey())
                 ? details.teamKeys() : Stream.concat(teamKeys.stream(), details.teamKeys().stream()).distinct().toList();
         return new ForgeProject(id, provider, externalId, details.path(), details.archived(), details.ownerKey(),
-                teams, details.teamsComplete(), observedRevision, now, Status.RESOLVED, 0, 0, observedUserId);
+                teams, details.teamsComplete(), observedRevision, now, Status.RESOLVED, 0, 0, observedUserId,
+                null, observedAt, observedUserIds);
     }
 
     public ForgeProject retry(boolean inaccessible, long when) {
         return new ForgeProject(id, provider, externalId, path, archived, ownerKey, teamKeys, false, observedRevision,
-                resolvedAt, inaccessible ? Status.INACCESSIBLE : Status.PENDING, when, Math.min(20, failures + 1), observedUserId);
+                resolvedAt, inaccessible ? Status.INACCESSIBLE : Status.PENDING, when, Math.min(20, failures + 1),
+                observedUserId, pathHint, observedAt, observedUserIds);
     }
 }

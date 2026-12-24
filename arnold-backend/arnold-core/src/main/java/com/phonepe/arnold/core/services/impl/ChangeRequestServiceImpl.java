@@ -60,6 +60,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 @Slf4j
 @Singleton
@@ -419,12 +420,17 @@ public class ChangeRequestServiceImpl implements ChangeRequestService {
                     && previous.providerUpdatedAt() == previous.lastSyncedAt()
                     && mergeRequest.lastSyncedAt() > previous.lastSyncedAt()
                     && mergeRequest.createdAt() > 0 && mergeRequest.createdAt() < previous.createdAt();
-            if (previous.providerUpdatedAt() > mergeRequest.providerUpdatedAt() && !repairsWebhookDates) {
+            final var stale = previous.providerUpdatedAt() > mergeRequest.providerUpdatedAt() && !repairsWebhookDates;
+            final var catalogUsers = Stream.concat(previous.catalogUserIds().stream(),
+                    mergeRequest.catalogUserIds().stream()).distinct().toList();
+            if (stale && catalogUsers.equals(previous.catalogUserIds())) {
                 return false;
             }
             try {
-                mergeRequestStore.checkAndUpdate(carryReviewerStates(mergeRequest, previous), current.get().version());
-                return true;
+                final var next = stale ? previous : carryReviewerStates(mergeRequest, previous);
+                mergeRequestStore.checkAndUpdate(next.catalogUserIds().equals(catalogUsers)
+                        ? next : next.withCatalogUserIds(catalogUsers), current.get().version());
+                return !stale;
             } catch (ConcurrentUpdateException conflict) {
                 // Retry against the latest Aerospike generation.
             }

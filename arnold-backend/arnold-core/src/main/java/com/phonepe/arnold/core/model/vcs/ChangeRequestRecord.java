@@ -24,6 +24,8 @@ import lombok.With;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 public record ChangeRequestRecord(
         String id,
@@ -56,10 +58,24 @@ public record ChangeRequestRecord(
         boolean blockingDiscussionsResolved,
         long providerUpdatedAt,
         long lastSyncedAt,
-        @With boolean projectArchived
+        @With boolean projectArchived,
+        @With String catalogUserId,
+        @With List<String> catalogUserIds
 ) implements Id {
 
     @JsonCreator
+    public ChangeRequestRecord {
+        assigneeIds = assigneeIds == null ? List.of() : List.copyOf(assigneeIds);
+        assigneeNames = assigneeNames == null ? List.of() : List.copyOf(assigneeNames);
+        reviewerIds = reviewerIds == null ? List.of() : List.copyOf(reviewerIds);
+        reviewerNames = reviewerNames == null ? List.of() : List.copyOf(reviewerNames);
+        reviewerStates = reviewerStates == null ? List.of() : List.copyOf(reviewerStates);
+        labels = labels == null ? List.of() : List.copyOf(labels);
+        catalogUserIds = Stream.concat(Stream.of(catalogUserId),
+                        catalogUserIds == null ? Stream.empty() : catalogUserIds.stream())
+                .filter(Objects::nonNull).filter(userId -> !userId.isBlank()).distinct().toList();
+    }
+
     public ChangeRequestRecord(@JsonProperty("id") final String id,
                                @JsonProperty("provider") final VersionControlProviderType provider,
                                @JsonProperty("repositoryId") final String repositoryId,
@@ -91,37 +107,10 @@ public record ChangeRequestRecord(
                                @JsonProperty("providerUpdatedAt") final long providerUpdatedAt,
                                @JsonProperty("lastSyncedAt") final long lastSyncedAt,
                                @JsonProperty("projectArchived") final boolean projectArchived) {
-        this.id = id;
-        this.provider = provider;
-        this.repositoryId = repositoryId;
-        this.providerId = providerId;
-        this.number = number;
-        this.repositoryPath = repositoryPath;
-        this.title = title;
-        this.description = description;
-        this.webUrl = webUrl;
-        this.sourceBranch = sourceBranch;
-        this.targetBranch = targetBranch;
-        this.headSha = headSha;
-        this.state = state;
-        this.mergeStatus = mergeStatus;
-        this.draft = draft;
-        this.authorId = authorId;
-        this.authorName = authorName;
-        this.assigneeIds = assigneeIds == null ? List.of() : List.copyOf(assigneeIds);
-        this.assigneeNames = assigneeNames == null ? List.of() : List.copyOf(assigneeNames);
-        this.reviewerIds = reviewerIds == null ? List.of() : List.copyOf(reviewerIds);
-        this.reviewerNames = reviewerNames == null ? List.of() : List.copyOf(reviewerNames);
-        this.reviewerStates = reviewerStates == null ? List.of() : List.copyOf(reviewerStates);
-        this.labels = labels == null ? List.of() : List.copyOf(labels);
-        this.createdAt = createdAt;
-        this.mergedAt = mergedAt;
-        this.closedAt = closedAt;
-        this.hasConflicts = hasConflicts;
-        this.blockingDiscussionsResolved = blockingDiscussionsResolved;
-        this.providerUpdatedAt = providerUpdatedAt;
-        this.lastSyncedAt = lastSyncedAt;
-        this.projectArchived = projectArchived;
+        this(id, provider, repositoryId, providerId, number, repositoryPath, title, description, webUrl, sourceBranch,
+                targetBranch, headSha, state, mergeStatus, draft, authorId, authorName, assigneeIds, assigneeNames,
+                reviewerIds, reviewerNames, reviewerStates, labels, createdAt, mergedAt, closedAt, hasConflicts,
+                blockingDiscussionsResolved, providerUpdatedAt, lastSyncedAt, projectArchived, null, null);
     }
 
     public ChangeRequestRecord(final String id,
