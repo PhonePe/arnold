@@ -18,6 +18,8 @@ package com.phonepe.arnold.core.resources;
 
 import com.phonepe.arnold.core.exception.AppExceptionMapper;
 import com.phonepe.arnold.core.services.UserSyncControlService;
+import com.phonepe.arnold.core.services.PersonaService;
+import com.phonepe.arnold.core.services.impl.PersonaSubscriptionService;
 import com.phonepe.arnold.core.services.AnalysisExecutionService;
 import com.phonepe.arnold.core.services.DashboardService;
 import com.phonepe.arnold.core.model.sync.UserSyncControlState;
@@ -48,9 +50,11 @@ class AdminUserSyncResourceTest {
     private static final UserSyncControlService SERVICE = mock(UserSyncControlService.class);
     private static final AnalysisExecutionService EXECUTIONS = mock(AnalysisExecutionService.class);
     private static final ArnoldPrincipal USER = user();
+    private static final PersonaSubscriptionService SUBSCRIPTIONS = mock(PersonaSubscriptionService.class);
     private static final ResourceExtension RESOURCES = ResourceExtension.builder()
             .addResource(new AdminUserSyncResource(SERVICE))
             .addResource(new AdminExecutionModelsResource(EXECUTIONS))
+            .addResource(new PersonaSubscriptionResource(SUBSCRIPTIONS, mock(PersonaService.class)))
             .addResource(new DashboardResource(mock(DashboardService.class), mock(com.phonepe.arnold.core.services.SetupService.class)))
             .addProvider(new TestSecurityContextFilter())
             .addProvider(new AuthValueFactoryProvider.Binder<>(ArnoldPrincipal.class))
@@ -61,6 +65,26 @@ class AdminUserSyncResourceTest {
     @BeforeEach
     void resetExecutionPolicyFixtures() {
         reset(EXECUTIONS);
+    }
+
+    @Test
+    void testSubscriptionWrites_shouldRestrictSharedScopesAndDerivePersonalOwner() {
+        final var shared = RESOURCES.target("/persona-subscriptions/v1/shared/gitlab:17/reliability");
+        for (final var role : List.of("user", "admin", "superadmin")) {
+            final int expected = role.equals("superadmin") ? 200 : 403;
+            try (final var added = shared.request().header("X-Test-Role", role).put(Entity.json("{}"));
+                 final var removed = shared.request().header("X-Test-Role", role).delete()) {
+                assertEquals(expected, added.getStatus());
+                assertEquals(expected, removed.getStatus());
+            }
+        }
+        verify(SUBSCRIPTIONS).editShared("user-1", "gitlab:17", "reliability", true);
+        verify(SUBSCRIPTIONS).editShared("user-1", "gitlab:17", "reliability", false);
+        try (final var added = RESOURCES.target("/persona-subscriptions/v1/mine/reliability")
+                .queryParam("userId", "somebody-else").request().header("X-Test-Role", "user").put(Entity.json("{}"))) {
+            assertEquals(200, added.getStatus());
+        }
+        verify(SUBSCRIPTIONS).editPersonal("user-1", "reliability", true);
     }
 
     @Test

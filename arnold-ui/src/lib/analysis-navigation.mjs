@@ -14,6 +14,17 @@
  * limitations under the License.
  */
 
+import { changeReference } from './setup-guide.mjs';
+
+export function analysisTargetBlocker(members = []) {
+  const unavailable = members.flatMap(({ mergeRequest, reviewState }) => {
+    const state = [mergeRequest.state, reviewState].map(value => value?.toLowerCase())
+      .find(value => value === 'merged' || value === 'closed');
+    return state ? [`${mergeRequest.repositoryPath}${changeReference(mergeRequest)} (${state})`] : [];
+  });
+  return unavailable.length ? `Analysis requires open changes. Choose another target: ${unavailable.join(', ')}.` : '';
+}
+
 export function reviewHref({ provider = 'GITLAB', projectId, iid, runId } = {}) {
   const base = `/review/${encodeURIComponent(provider).toUpperCase()}/${encodeURIComponent(projectId)}/${encodeURIComponent(iid)}`;
   return runId ? `${base}/runs/${encodeURIComponent(runId)}` : base;
@@ -26,7 +37,7 @@ export function reviewHrefFromChangeRequestId(changeRequestId, runId) {
 
 export function analysisHref(changeRequestId, personaIds = [], execution = null) {
   const params = new URLSearchParams({ mergeRequestId: changeRequestId });
-  const personas = personaIds.filter(Boolean).slice(0, 3);
+  const personas = personaIds.filter(Boolean);
   if (personas.length) params.set('personas', personas.join(','));
   if (execution?.harness) params.set('harness', execution.harness);
   if (execution?.model) params.set('model', execution.model);
@@ -64,6 +75,16 @@ export function analysisEntry(reviewState, changeRequestId) {
 }
 
 export function runPersonaIds(run) {
+  if (run.personaSelection) return run.personaSelection.manualReviewPersonaIds;
   const ids = run.reviewPersonas?.length ? run.reviewPersonas.map((persona) => persona.id) : run.personaIds || [];
-  return ids.filter((id) => id !== 'improve').slice(0, 3);
+  return ids.filter((id) => id !== 'improve');
+}
+
+export function reuseAnalysisHref(run) {
+  const params = new URLSearchParams(run.groupId ? { groupId: run.groupId } : { mergeRequestId: run.changeRequestId });
+  params.set('personas', runPersonaIds(run).join(','));
+  params.set('excluded', (run.personaSelection?.excludedReviewPersonaIds || []).join(','));
+  if (run.execution?.harness) params.set('harness', run.execution.harness);
+  if (run.execution?.model) params.set('model', run.execution.model);
+  return `/analyze?${params}`;
 }

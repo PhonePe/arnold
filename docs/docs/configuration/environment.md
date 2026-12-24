@@ -70,6 +70,11 @@ defaults come from `arnold-backend/arnold-server/config/local.yml`.
 | `ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED` | B | `false` | Seed the catalog from stored changes; enable only after all backend replicas have been upgraded |
 | `ARNOLD_GITLAB_SYNC_GROUPS` | B | | Comma-separated GitLab group ids/paths; empty = all of the service token's projects |
 
+## Persona subscriptions
+
+Set the [persona limits](backend.md#personasubscriptions) and runner compatibility flag directly in backend YAML.
+If you previously set environment overrides for these settings, copy their values into the YAML before restarting.
+
 ## LLM
 
 | Variable | Read by | Default | Purpose |

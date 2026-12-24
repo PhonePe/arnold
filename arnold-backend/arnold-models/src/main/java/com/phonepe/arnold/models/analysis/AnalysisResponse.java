@@ -21,6 +21,7 @@ import java.util.List;
 public record AnalysisResponse(
         String mergeRequestId,
         String repositoryPath,
+        String webUrl,
         String title,
         String invokedBy,
         String reviewState,
@@ -37,7 +38,8 @@ public record AnalysisResponse(
         long createdAt,
         long updatedAt,
         ExecutionOptions execution,
-        TokenUsage usage
+        TokenUsage usage,
+        PersonaSelection personaSelection
 ) {
     public AnalysisResponse {
         reviewPersonas = reviewPersonas == null ? List.of() : List.copyOf(reviewPersonas);
@@ -50,8 +52,8 @@ public record AnalysisResponse(
                             List<AnalysisPersonaResponse> reviewPersonas,
                             List<AnalysisFindingResponse> findings, long createdAt, long updatedAt,
                             ExecutionOptions execution) {
-        this(mergeRequestId, null, null, null, reviewState, runId, personaIds, runStatus, completedPersonas,
+        this(mergeRequestId, null, null, null, null, reviewState, runId, personaIds, runStatus, completedPersonas,
                 pipelineId, pipelineUrl, analysisOutcome, outcomeDetail, reviewPersonas, findings, createdAt,
-                updatedAt, execution, null);
+                updatedAt, execution, null, null);
     }
 }

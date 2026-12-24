@@ -24,6 +24,8 @@ import com.phonepe.arnold.core.model.review.ReviewEventPayload;
 import com.phonepe.arnold.core.model.review.ReviewState;
 import com.phonepe.arnold.core.model.review.ReviewStateData;
 import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
+import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
+import com.phonepe.arnold.models.mergerequest.MergeRequestResponse;
 import com.phonepe.arnold.core.review.analysis.AnalysisOrchestrator;
 import com.phonepe.arnold.core.services.ChangeRequestService;
 import com.phonepe.arnold.core.statemachine.GuardRejectedException;
@@ -47,6 +49,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -55,13 +58,17 @@ import static org.mockito.Mockito.when;
 class AnalysisServiceImplTest {
     private static final String CHANGE_ID = "github:42:12";
     private final ChangeRequestService changes = mock(ChangeRequestService.class);
+    private final com.phonepe.arnold.core.services.PersonaService personas = mock(com.phonepe.arnold.core.services.PersonaService.class);
     @SuppressWarnings("unchecked")
     private final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine =
             (StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload>) mock(StateMachine.class);
 
     private AnalysisServiceImpl service(final AerospikeAnalysisRunStore runStore) {
+        final var locks = mock(com.phonepe.arnold.core.services.LeaderElectionService.class);
+        when(locks.acquireOrRenew(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(new com.phonepe.arnold.core.services.LeaderElectionService.Leadership(true, "u", Long.MAX_VALUE));
         return new AnalysisServiceImpl(stateMachine, mock(AnalysisOrchestrator.class), runStore,
-                mock(com.phonepe.arnold.core.services.PersonaService.class),
+                PersonaSelectionResolverTest.resolver(personas), locks,
                 mock(com.phonepe.arnold.core.services.RunnerDispatcher.class), changes);
     }
 
@@ -71,8 +78,8 @@ class AnalysisServiceImplTest {
         final var service = service(store);
         assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", null, Outcome.NONE), service.status(CHANGE_ID));
 
-        final var record = trackChange("open");
-        when(record.headSha()).thenReturn("synced-head");
+        trackChange("open");
+        when(changes.record(CHANGE_ID).orElseThrow().headSha()).thenReturn("synced-head");
         assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", "synced-head", Outcome.NONE),
                 service.status(CHANGE_ID));
     }
@@ -80,8 +87,8 @@ class AnalysisServiceImplTest {
     @Test
     void statusShouldReportOutcomeIndependentlyOfReviewState() {
         final var store = mock(AerospikeAnalysisRunStore.class);
-        final var record = trackChange("open");
-        when(record.headSha()).thenReturn("synced-head");
+        trackChange("open");
+        when(changes.record(CHANGE_ID).orElseThrow().headSha()).thenReturn("synced-head");
         final var data = ReviewStateData.builder().analysisRunId("run").build();
         final var service = service(store);
 
@@ -124,6 +131,22 @@ class AnalysisServiceImplTest {
     }
 
     @Test
+    void previewAndStartShouldCheckLiveAccessBeforeLookingUpAnExistingRun() {
+        trackChange("open");
+        when(changes.resolve(VersionControlProviderType.GITHUB, "https://github.com/acme/repo/pull/12", "other"))
+                .thenThrow(ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var service = service(store);
+        final var request = StartAnalysisRequest.builder().mergeRequestId(CHANGE_ID).personaIds(List.of("improve"))
+                .selectionDigest("previous").build();
+        assertEquals(ArnoldErrorCode.NOT_FOUND_ERROR,
+                assertThrows(ArnoldError.class, () -> service.preview(request, "other")).getErrorCode());
+        assertEquals(ArnoldErrorCode.NOT_FOUND_ERROR,
+                assertThrows(ArnoldError.class, () -> service.start(request, "other")).getErrorCode());
+        verifyNoInteractions(store, stateMachine);
+    }
+
+    @Test
     void startShouldExposeActiveRunAndHandleAConcurrentClose() {
         trackChange("open");
         final var store = mock(AerospikeAnalysisRunStore.class);
@@ -142,7 +165,7 @@ class AnalysisServiceImplTest {
         final var closed = assertThrows(ArnoldError.class, () -> service.start(request(), "owner"));
         assertEquals(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED, closed.getErrorCode());
         assertTrue(closed.getParsedMessage().contains("closed"));
-        verifyNoInteractions(store);
+        org.mockito.Mockito.verify(store).get("active-run");
     }
 
     @Test
@@ -165,16 +188,84 @@ class AnalysisServiceImplTest {
         verifyNoInteractions(store);
     }
 
-    private ChangeRequestRecord trackChange(final String state) {
+    private MergeRequestResponse trackChange(final String state) {
         final var record = mock(ChangeRequestRecord.class);
-        when(record.state()).thenReturn(state);
-        when(record.isOpen()).thenReturn("open".equals(state));
+        final var url = "https://github.com/acme/repo/pull/12";
+        when(record.provider()).thenReturn(VersionControlProviderType.GITHUB);
+        when(record.webUrl()).thenReturn(url);
         when(changes.record(CHANGE_ID)).thenReturn(Optional.of(record));
-        return record;
+        final var live = mock(MergeRequestResponse.class);
+        when(live.id()).thenReturn(CHANGE_ID);
+        when(live.state()).thenReturn(state);
+        when(live.provider()).thenReturn("GITHUB");
+        when(changes.resolve(VersionControlProviderType.GITHUB, url, "owner")).thenReturn(live);
+        return live;
     }
 
     private static StartAnalysisRequest request() {
         return StartAnalysisRequest.builder().mergeRequestId(CHANGE_ID).personaIds(List.of("improve")).build();
+    }
+
+    @Test
+    void testStart_shouldReuseMatchingActiveRunButRejectPolicyAndRevisionChanges() {
+        final var change = trackChange("open");
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var service = service(store);
+        final var req = StartAnalysisRequest.builder().mergeRequestId(CHANGE_ID).personaIds(List.of("improve"))
+                .reviewPersonaIds(List.of("p")).build();
+        when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 1));
+        final var preview = service.preview(req, "owner");
+        final var state = StateInfo.of(ReviewState.ANALYSING, ReviewStateData.builder().analysisRunId("active").build());
+        when(stateMachine.currentState(CHANGE_ID)).thenReturn(Optional.of(state));
+        when(stateMachine.fire(eq(CHANGE_ID), org.mockito.ArgumentMatchers.<TransitionEvent<ReviewEvent, ReviewEventPayload>>any()))
+                .thenAnswer(call -> {
+                    final var event = (TransitionEvent<?, ?>) call.getArgument(1);
+                    final var invocation = (ReviewEventPayload.InvokeAnalysis) event.payload();
+                    final var run = new AnalysisRun("active", CHANGE_ID, invocation.personaIds(), "owner", "running", Map.of(),
+                            null, null, invocation.reviewPersonas(), invocation.requestFingerprint(), 1L, 1L, null,
+                            invocation.personaSelection());
+                    when(store.get("active")).thenReturn(Optional.of(run));
+                    return state;
+                }).thenThrow(new GuardRejectedException(CHANGE_ID, ReviewState.ANALYSING, ReviewEvent.INVOKE_ANALYSIS));
+        final var started = service.start(req, "owner");
+        assertEquals(preview, started.personaSelection());
+        assertEquals(started, service.start(req, "owner"));
+        when(change.headSha()).thenReturn("next");
+        assertEquals("active", assertThrows(ArnoldError.class, () -> service.start(req, "owner")).getDetails().get("runId"));
+        when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 2));
+        final var conditional = StartAnalysisRequest.builder().mergeRequestId(CHANGE_ID).personaIds(List.of("improve"))
+                .reviewPersonaIds(List.of("p")).selectionDigest(preview.selectionDigest()).build();
+        assertEquals(service.preview(req, "owner"), assertThrows(ArnoldError.class,
+                () -> service.start(conditional, "owner")).getDetails().get("preview"));
+        assertEquals(1, service.get("active").reviewPersonas().get(0).version());
+    }
+
+    @Test
+    void testStart_shouldReturnConfirmedRun_whenSelectionChangesAfterItStarted() {
+        trackChange("open");
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var service = service(store);
+        when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 1));
+        final var base = StartAnalysisRequest.builder().mergeRequestId(CHANGE_ID).personaIds(List.of("improve"))
+                .reviewPersonaIds(List.of("p")).build();
+        final var confirmed = StartAnalysisRequest.builder().mergeRequestId(CHANGE_ID).personaIds(List.of("improve"))
+                .reviewPersonaIds(List.of("p")).selectionDigest(service.preview(base, "owner").selectionDigest()).build();
+        final var state = StateInfo.of(ReviewState.ANALYSING, ReviewStateData.builder().analysisRunId("active").build());
+        when(stateMachine.currentState(CHANGE_ID)).thenReturn(Optional.of(state));
+        when(stateMachine.fire(eq(CHANGE_ID), org.mockito.ArgumentMatchers.<TransitionEvent<ReviewEvent, ReviewEventPayload>>any()))
+                .thenAnswer(call -> {
+                    final var invocation = (ReviewEventPayload.InvokeAnalysis) ((TransitionEvent<?, ?>) call.getArgument(1)).payload();
+                    when(store.get("active")).thenReturn(Optional.of(new AnalysisRun("active", CHANGE_ID, invocation.personaIds(),
+                            "owner", "running", Map.of(), null, null, invocation.reviewPersonas(),
+                            invocation.requestFingerprint(), 1L, 1L, null, invocation.personaSelection())));
+                    return state;
+                });
+        final var started = service.start(confirmed, "owner");
+
+        when(personas.get("owner", "p")).thenReturn(PersonaSelectionResolverTest.persona("p", 2));
+        assertEquals(started, service.start(confirmed, "owner"));
+        org.mockito.Mockito.verify(stateMachine, org.mockito.Mockito.times(1)).fire(eq(CHANGE_ID), any());
+        org.mockito.Mockito.verify(store, org.mockito.Mockito.never()).list();
     }
 
     @Test

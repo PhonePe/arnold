@@ -50,7 +50,7 @@ class PersonaServiceImplCoverageTest {
             List.of());
 
     private final AerospikePersonaStore store = mock(AerospikePersonaStore.class);
-    private final PersonaServiceImpl service = new PersonaServiceImpl(store);
+    private final PersonaServiceImpl service = new PersonaServiceImpl(store, mock(PersonaSubscriptionService.class));
 
     private static PersonaRecord persona(final String id, final PersonaStatus status, final long version,
                                          final long updatedAt, final String... contributors) {
@@ -198,24 +198,16 @@ class PersonaServiceImplCoverageTest {
     }
 
     @Test
-    void testResolveForAnalysis_shouldSnapshotPersonas_whenIdsValid() {
-        when(store.get("mamori")).thenReturn(Optional.of(builtIn("mamori", PersonaStatus.PUBLISHED)));
-        when(store.get("hayai")).thenReturn(Optional.of(builtIn("hayai", PersonaStatus.PUBLISHED)));
-        assertTrue(service.resolveForAnalysis("user-1", null).isEmpty());
-        assertTrue(service.resolveForAnalysis("user-1", List.of()).isEmpty());
+    void testDelete_shouldKeepPersona_whenSubscriptionCleanupFails() {
+        final var subscriptions = mock(PersonaSubscriptionService.class);
+        final var withSubscriptions = new PersonaServiceImpl(store, subscriptions);
+        when(store.getWithVersion("draft")).thenReturn(
+                Optional.of(Versioned.of(persona("draft", PersonaStatus.DRAFT, 2, 1, "user-1"), 1L)));
+        doThrow(ArnoldError.raise(ArnoldErrorCode.CONFLICT_ERROR).build())
+                .when(subscriptions).removeDeleted("draft", "user-1");
 
-        final var snapshots = service.resolveForAnalysis("user-1", List.of("mamori", "hayai"));
-
-        assertEquals(List.of("mamori", "hayai"), snapshots.stream().map(snapshot -> snapshot.id()).toList());
-        assertEquals(1, snapshots.get(0).version());
-    }
-
-    @Test
-    void testResolveForAnalysis_shouldRejectDuplicatesAndMoreThanThree() {
-        assertCode(ArnoldErrorCode.WRONG_INPUT_ERROR,
-                () -> service.resolveForAnalysis("user-1", List.of("mamori", "mamori")));
-        assertCode(ArnoldErrorCode.WRONG_INPUT_ERROR,
-                () -> service.resolveForAnalysis("user-1", List.of("mamori", "hayai", "kozo", "shinrai")));
+        assertCode(ArnoldErrorCode.CONFLICT_ERROR, () -> withSubscriptions.delete("user-1", "draft", 2));
+        verify(store, never()).delete("draft");
     }
 
     private ArnoldErrorCode createWith(final PersonaPolicy policy, final List<String> contributors) {

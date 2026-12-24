@@ -26,7 +26,8 @@ public record ForgeProject(String id, VersionControlProviderType provider, Strin
                            String path, Boolean archived, String ownerKey, List<String> teamKeys,
                            boolean teamsComplete, long observedRevision, long resolvedAt,
                            Status status, long retryAt, int failures, String observedUserId,
-                           String pathHint, long observedAt, List<String> observedUserIds) implements Id {
+                           String pathHint, long observedAt, List<String> observedUserIds,
+                           List<String> ancestorKeys) implements Id {
     public enum Status { PENDING, RESOLVED, INACCESSIBLE }
 
     public ForgeProject {
@@ -36,10 +37,13 @@ public record ForgeProject(String id, VersionControlProviderType provider, Strin
     }
 
     public static ForgeProject observed(ChangeRequestRecord change, List<String> userIds) {
-        final var id = change.provider().name().toLowerCase(Locale.ROOT) + ":" + change.repositoryId();
-        return new ForgeProject(id, change.provider(), change.repositoryId(), change.repositoryPath(),
+        return new ForgeProject(key(change), change.provider(), change.repositoryId(), change.repositoryPath(),
                 null, null, List.of(), false, change.providerUpdatedAt(), 0, Status.PENDING, 0, 0, null,
-                null, change.lastSyncedAt(), userIds);
+                null, change.lastSyncedAt(), userIds, List.of());
+    }
+
+    public static String key(ChangeRequestRecord change) {
+        return change.provider().name().toLowerCase(Locale.ROOT) + ":" + change.repositoryId();
     }
 
     public String lookupPath() {
@@ -62,7 +66,7 @@ public record ForgeProject(String id, VersionControlProviderType provider, Strin
                 archived, ownerKey, teamKeys, teamsComplete,
                 Math.max(observedRevision, change.providerUpdatedAt()), resolvedAt, nextStatus,
                 retryNow ? 0 : retryAt, retryNow ? 0 : failures, observedUserId,
-                moved ? change.repositoryPath() : pathHint, moved ? change.lastSyncedAt() : observedAt, candidates);
+                moved ? change.repositoryPath() : pathHint, moved ? change.lastSyncedAt() : observedAt, candidates, ancestorKeys);
     }
 
     public ForgeProject resolved(CatalogDetails details, long now) {
@@ -70,12 +74,25 @@ public record ForgeProject(String id, VersionControlProviderType provider, Strin
                 ? details.teamKeys() : Stream.concat(teamKeys.stream(), details.teamKeys().stream()).distinct().toList();
         return new ForgeProject(id, provider, externalId, details.path(), details.archived(), details.ownerKey(),
                 teams, details.teamsComplete(), observedRevision, now, Status.RESOLVED, 0, 0, observedUserId,
-                null, observedAt, observedUserIds);
+                null, observedAt, observedUserIds,
+                details.groups().stream().filter(ForgeGroup::namespace).map(ForgeGroup::id).toList());
     }
 
     public ForgeProject retry(boolean inaccessible, long when) {
         return new ForgeProject(id, provider, externalId, path, archived, ownerKey, teamKeys, false, observedRevision,
                 resolvedAt, inaccessible ? Status.INACCESSIBLE : Status.PENDING, when, Math.min(20, failures + 1),
-                observedUserId, pathHint, observedAt, observedUserIds);
+                observedUserId, pathHint, observedAt, observedUserIds, ancestorKeys);
+    }
+
+    public ForgeProject withAncestors(List<String> ancestors) {
+        return new ForgeProject(id, provider, externalId, path, archived, ownerKey, teamKeys, teamsComplete,
+                observedRevision, resolvedAt, status, retryAt, failures, observedUserId, pathHint, observedAt,
+                observedUserIds, ancestors);
+    }
+
+    public ForgeProject withTeamRetry(long when) {
+        return new ForgeProject(id, provider, externalId, path, archived, ownerKey, teamKeys, teamsComplete,
+                observedRevision, resolvedAt, status, when, failures, observedUserId, pathHint, observedAt,
+                observedUserIds, ancestorKeys);
     }
 }

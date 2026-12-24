@@ -42,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -58,12 +59,14 @@ class PersonaMetricsServiceTest {
 
     @Test
     void testMetrics_shouldCombineRunsFindingsFeedbackAndResolution() {
-        stub(SearchIndexReferences.ANALYSIS_RUNS, "runs", Map.of(
+        stub(SearchIndexReferences.ANALYSIS_RUNS, Map.of("sources", filters(Map.of(
+                        "manualRuns", bucket(3, Map.of()), "automaticRuns", bucket(2, Map.of()))),
+                "runs", filters(Map.of(
                 "runs", bucket(4, Map.of("versions", terms(Map.of("mamori@2", 3L, "mamori@1", 1L, "sai@1", 4L)))),
                 "findings", bucket(10, Map.of(
                         "status", terms(Map.of("posted", 8L, "failed", 2L)),
                         "findingVersions", terms(Map.of("2", 7L, "1", 3L)),
-                        "weeks", filters(Map.of("week_0", bucket(6, Map.of()), "week_1", bucket(4, Map.of())))))));
+                        "weeks", filters(Map.of("week_0", bucket(6, Map.of()), "week_1", bucket(4, Map.of())))))))));
         final var acceptance = terms(Map.of("applied", 2L, "partially_applied", 1L, "not_applicable", 2L,
                 "ignored", 1L));
         stub(INDEX_REFERENCE, "feedback", Map.of("feedback", bucket(6, Map.of(
@@ -91,6 +94,9 @@ class PersonaMetricsServiceTest {
             assertFalse(week.includeUpper());
         }
         assertEquals(4, response.runs());
+        assertEquals(3, response.manualRuns());
+        assertEquals(2, response.automaticRuns());
+        assertLegacyManualFilter();
         assertEquals(new PersonaMetricsResponse.Findings(10, 8, 2), response.findings());
         assertEquals(new PersonaMetricsResponse.Acceptance(6, 3, 4, 75.0), response.acceptance());
         assertEquals(new PersonaMetricsResponse.Resolution(8, 8, 6, 75.0), response.resolution());
@@ -165,6 +171,19 @@ class PersonaMetricsServiceTest {
     }
 
     @SuppressWarnings("unchecked")
+    private void assertLegacyManualFilter() {
+        final ArgumentCaptor<List<Aggregator>> aggregators = ArgumentCaptor.forClass(List.class);
+        verify(storageManager).search(eq(SearchIndexReferences.ANALYSIS_RUNS), any(), any(), anyList(),
+                aggregators.capture(), eq(0), eq(0));
+        final var filters = ((FiltersAggregator) aggregators.getValue().get(0)).getFilters();
+        final var sourceCounts = (FiltersAggregator) aggregators.getValue().get(1);
+        assertTrue(sourceCounts.getSubAggregators() == null || sourceCounts.getSubAggregators().isEmpty());
+        final var legacy = (BoolQuery) ((BoolQuery) sourceCounts.getFilters().get("manualRuns")).getShouldClauses().get(1);
+        assertEquals(List.of(filters.get("runs")), legacy.getFilterClauses());
+        assertEquals(List.of(FieldExistsQuery.builder().field("personaSourceVersion").build()), legacy.getMustNotClauses());
+    }
+
+    @SuppressWarnings("unchecked")
     private FiltersAggregator assertFeedbackQuery(final long from, final long to) {
         final var query = ArgumentCaptor.forClass(Query.class);
         final ArgumentCaptor<List<Aggregator>> aggregators = ArgumentCaptor.forClass(List.class);
@@ -181,8 +200,12 @@ class PersonaMetricsServiceTest {
     }
 
     private void stub(final String index, final String name, final Map<String, FiltersAggregation.Bucket> buckets) {
+        stub(index, Map.of(name, filters(buckets)));
+    }
+
+    private void stub(final String index, final Map<String, Aggregation> aggregations) {
         final var result = SearchResult.builder()
-                .aggregations(Map.<String, Aggregation>of(name, filters(buckets)))
+                .aggregations(aggregations)
                 .build();
         doReturn(result).when(storageManager).search(eq(index), any(), any(), anyList(), anyList(), anyInt(),
                 anyInt());

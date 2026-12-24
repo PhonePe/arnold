@@ -20,7 +20,6 @@ import com.livetheoogway.crudstore.core.ConcurrentUpdateException;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.persona.PersonaRecord;
-import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
 import com.phonepe.arnold.core.services.PersonaService;
 import com.phonepe.arnold.core.storage.aerospike.AerospikePersonaStore;
 import com.phonepe.arnold.models.persona.CreatePersonaRequest;
@@ -50,10 +49,12 @@ public class PersonaServiceImpl implements PersonaService {
     private static final Pattern RULE_ID = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$");
 
     private final AerospikePersonaStore store;
+    private final PersonaSubscriptionService subscriptions;
 
     @Inject
-    public PersonaServiceImpl(final AerospikePersonaStore store) {
+    public PersonaServiceImpl(final AerospikePersonaStore store, final PersonaSubscriptionService subscriptions) {
         this.store = store;
+        this.subscriptions = subscriptions;
     }
 
     @Override
@@ -110,20 +111,9 @@ public class PersonaServiceImpl implements PersonaService {
         if (current.value().systemOwned() || current.value().status() != PersonaStatus.DRAFT) {
             throw ArnoldError.raise(ArnoldErrorCode.OPERATION_NOT_ALLOWED).build();
         }
+        // Unsubscribe first so a failed cleanup leaves the persona in place and the delete can be retried.
+        subscriptions.removeDeleted(personaId, userId);
         store.delete(personaId);
-    }
-
-    @Override
-    public List<ReviewPersonaSnapshot> resolveForAnalysis(final String userId, final List<String> personaIds) {
-        if (personaIds == null || personaIds.isEmpty()) return List.of();
-        final var distinctIds = new java.util.LinkedHashSet<>(personaIds);
-        if (distinctIds.size() != personaIds.size() || distinctIds.size() > 3) {
-            throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
-        }
-        return distinctIds.stream().map(id -> get(userId, id))
-                .map(persona -> new ReviewPersonaSnapshot(persona.id(), persona.name(), persona.instructions(),
-                        persona.version()))
-                .toList();
     }
 
     private PersonaResponse mutate(final String userId, final String personaId, final long version,

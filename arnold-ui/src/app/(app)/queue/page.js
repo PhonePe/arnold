@@ -30,6 +30,7 @@ import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { useAppData } from '@/components/layout/AppLayout';
 import { normalizeScope } from '@/lib/repository-sync.mjs';
+import { analysisTargetBlocker } from '@/lib/analysis-navigation.mjs';
 import { AnalysisButton, MergeRequestIdentity } from './MergeRequestIdentity';
 import { AllOpenMergeRequests } from './AllOpenMergeRequests';
 import {
@@ -430,6 +431,7 @@ function QueueContent() {
         {selectedSection.items.map((item) => {
           const isGroup = item.targetType === 'GROUP';
           const expanded = isGroup && expandedGroups.has(item.targetId);
+          const analysisBlocker = isGroup && analysisTargetBlocker(item.group.members);
           return (
             <article
               key={item.id}
@@ -458,7 +460,7 @@ function QueueContent() {
                       <div className="mt-1 font-mono text-[10.5px] text-muted">{[...new Set(item.group.members.map((member) => member.mergeRequest.repositoryPath))].join(' · ')} · {item.group.members.filter((member) => blockerLabel(member)).length} blocked</div>
                     </div>
                     {item.blocked ? <Badge variant="warning">Blocked</Badge> : null}
-                    <Button size="xs" variant="secondary" onClick={() => router.push(`/analyze?groupId=${encodeURIComponent(item.targetId)}`)}>Analyse group</Button>
+                    {analysisBlocker ? <span className="text-xs text-muted">{analysisBlocker}</span> : <Button size="xs" variant="secondary" onClick={() => router.push(`/analyze?groupId=${encodeURIComponent(item.targetId)}`)}>Analyse group</Button>}
                     <Button
                       variant="ghost"
                       size="xs"

@@ -16,13 +16,14 @@
  * limitations under the License.
  */
 
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Cpu, FileText, GitPullRequest, Layers3, LockKeyhole, RotateCcw, Search, Users, X } from 'lucide-react';
 import { ExecutionPicker } from '@/components/composite/ExecutionPicker';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { GroupComposer } from '@/components/composite/GroupComposer';
+import { PersonaPasses } from '@/components/composite/PersonaPasses';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Input } from '@/components/ui/Input';
 import { Label } from '@/components/ui/Label';
@@ -31,11 +32,12 @@ import { Markdown } from '@/components/ui/Markdown';
 import { Overline } from '@/components/ui/Overline';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { UnavailableState } from '@/components/ui/UnavailableState';
-import { addMergeRequestReviewer, fetchAnalysis, fetchAnalysisExecutionOptions, fetchMergeRequest, fetchMergeRequestGroup, fetchMergeRequestGroups, fetchPersonas, fetchTargetAnalysisRuns, removeMergeRequestReviewer, resolveMergeRequest, searchMergeRequestReviewers, startAnalysis, startGroupAnalysis } from '@/lib/api';
+import { addMergeRequestReviewer, fetchAnalysis, fetchAnalysisExecutionOptions, fetchMergeRequest, fetchMergeRequestGroup, fetchMergeRequestGroups, fetchPersonas, fetchTargetAnalysisRuns, previewPersonas, removeMergeRequestReviewer, resolveMergeRequest, searchMergeRequestReviewers, startAnalysis, startGroupAnalysis } from '@/lib/api';
 import { parseChangeRequestId } from '@/lib/contracts';
 import { matchChangeRequestUrl, providerForUrl, providerLabel } from '@/lib/change-request-url.mjs';
 import { executionBlocker, pickDefaultExecution } from '@/lib/execution-options.mjs';
-import { groupStartHistoryHref, historyRunHref, runPersonaIds } from '@/lib/analysis-navigation.mjs';
+import { analysisTargetBlocker, groupStartHistoryHref, historyRunHref, runPersonaIds } from '@/lib/analysis-navigation.mjs';
+import { previewForTarget, subscribedPassCounts } from '@/lib/persona-picker.mjs';
 import { useUser } from '@/components/layout/AppLayout';
 import { loadRunPage, mergeRunHistory } from '@/lib/run-history.mjs';
 import { changeReference } from '@/lib/setup-guide.mjs';
@@ -92,20 +94,20 @@ function EarlierRuns({ scope, targetId, onOpen, onReuse, onStartFresh }) {
     {history.runs.length ? (
       <div className="mt-5 border border-border bg-surface-2 p-4">
         <Label className="block">{scope === 'group' ? 'Earlier runs for this group' : 'Earlier runs for this merge request'}</Label>
-        <p className="mt-1 text-xs text-muted">Open an existing run, reuse its settings, or start fresh.</p>
+        <p className="mt-1 text-xs text-muted">{onReuse ? 'Open an existing run, reuse its settings, or start fresh.' : 'Open an existing run to view its results.'}</p>
         <div className="mt-3 max-h-96 divide-y divide-border overflow-y-auto border-y border-border">
           {history.runs.map((run) => (
             <div key={run.runId} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
               <span className="min-w-0"><span className="block truncate text-sm font-semibold capitalize text-fg">{run.runStatus}</span><span className="block truncate font-mono text-[10px] text-muted">{new Date(run.createdAt).toLocaleString()} · {run.runId}</span></span>
               <span className="flex items-center gap-2">
                 <Button size="sm" variant="secondary" onClick={() => onOpen(run.runId)}>Open</Button>
-                <Button size="sm" variant="secondary" onClick={() => onReuse(run)}><RotateCcw className="h-4 w-4" aria-hidden="true" />Reuse settings</Button>
+                {onReuse && <Button size="sm" variant="secondary" onClick={() => onReuse(run)}><RotateCcw className="h-4 w-4" aria-hidden="true" />Reuse settings</Button>}
               </span>
             </div>
           ))}
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" variant="ghost" onClick={onStartFresh}>Start fresh</Button>
+          {onStartFresh && <Button size="sm" variant="ghost" onClick={onStartFresh}>Start fresh</Button>}
           {history.before !== false && !history.error ? (
             <Button size="sm" variant="secondary" disabled={history.loading} onClick={loadOlder}>
               {history.loading ? 'Loading…' : 'Load older runs'}
@@ -138,7 +140,9 @@ function AnalyzeContent() {
   // The backend analyses a group on one forge at a time.
   const unsupportedGroup = scope === 'group' && new Set(group?.members.map((member) => member.mergeRequest.provider)).size > 1;
   const targetId = selectedTarget?.id;
-  const closedState = scope === 'single' && ['closed', 'merged'].includes(mergeRequest?.state?.toLowerCase()) ? mergeRequest.state.toLowerCase() : null;
+  const targetProvider = scope === 'group' ? group?.members[0]?.mergeRequest.provider : mergeRequest?.provider;
+  const targetIssue = analysisTargetBlocker(scope === 'group' ? group?.members : mergeRequest ? [{ mergeRequest }] : []);
+  const targetReady = Boolean(selectedTarget && !targetIssue);
   const [runId, setRunId] = useState(initialRunId);
   const [analysis, setAnalysis] = useState(null);
   const [status, setStatus] = useState(initialRunId ? 'polling' : initialMergeRequestId ? 'resolving' : 'idle');
@@ -209,8 +213,31 @@ function AnalyzeContent() {
   const [personaError, setPersonaError] = useState(null);
   const [personaQuery, setPersonaQuery] = useState('');
   const [selectedPersonaIds, setSelectedPersonaIds] = useState(() => new Set(
-    (searchParams.get('personas') || '').split(',').filter(Boolean).slice(0, 3),
+    (searchParams.get('personas') || '').split(',').filter(Boolean),
   ));
+  const [excludedIds, setExcludedIds] = useState(() => (searchParams.get('excluded') || '').split(',').filter(Boolean));
+  const [previewState, setPreviewState] = useState(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  const previewEnabled = !runId && step >= 3 && targetReady;
+  const selectionBody = useMemo(() => ({
+    ...(scope === 'single' && { mergeRequestId: targetId, personaIds: [IMPROVE_PERSONA] }),
+    reviewPersonaIds: [...selectedPersonaIds], excludedReviewPersonaIds: excludedIds,
+  }), [scope, targetId, selectedPersonaIds, excludedIds]);
+  const currentPreview = previewState?.body === selectionBody ? previewState : null;
+  const preview = currentPreview?.selection;
+  const previewReady = Boolean(preview?.selectionDigest && !preview.violations.length);
+  useEffect(() => {
+    if (!previewEnabled) return;
+    const controller = new AbortController();
+    previewPersonas(scope === 'group' ? targetId : null, selectionBody, {
+      signal: controller.signal, provider: targetProvider,
+    }).then((selection) => {
+      if (!controller.signal.aborted) setPreviewState({ body: selectionBody, targetId, selection });
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setPreviewState({ body: selectionBody, error: failure });
+    });
+    return () => controller.abort();
+  }, [scope, targetId, targetProvider, selectionBody, previewAttempt, previewEnabled]);
 
   // Keeps the in-progress form across reloads (e.g. after fixing the Copilot connection) for this tab only.
   const draftKey = `arnold:analyze-draft:${initialMergeRequestId || initialGroupId || 'new'}`;
@@ -236,7 +263,8 @@ function AnalyzeContent() {
       harness: searchParams.get('harness') || draft.harness || previous.harness,
       model: searchParams.get('model') || draft.model || previous.model,
     }));
-    if (Array.isArray(draft.personaIds) && !searchParams.get('personas')) setSelectedPersonaIds(new Set(draft.personaIds.slice(0, 3)));
+    if (Array.isArray(draft.personaIds) && !searchParams.has('personas')) setSelectedPersonaIds(new Set(draft.personaIds));
+    if (Array.isArray(draft.excludedIds) && !searchParams.has('excluded')) setExcludedIds(draft.excludedIds);
     if (draft.reusedRunId) setReusedRunId(draft.reusedRunId);
     if (Number.isInteger(draft.step) && (initialMergeRequestId || initialGroupId || draft.groupId)) setStep(draft.step);
   }, [draftKey, initialRunId, initialGroupId, initialMergeRequestId, searchParams]);
@@ -249,12 +277,12 @@ function AnalyzeContent() {
       previousDraftKey.current = draftKey;
       window.sessionStorage.setItem(draftKey, JSON.stringify({
         step, scope, groupId, contextLinks, reviewContext, rfcInput, jiraInput, harness, model,
-        personaIds: [...selectedPersonaIds], reusedRunId,
+        personaIds: [...selectedPersonaIds], excludedIds, reusedRunId,
       }));
     } catch {
       // Storage can be unavailable (private mode, quota); the form still works without persistence.
     }
-  }, [draftKey, runId, step, scope, groupId, contextLinks, reviewContext, rfcInput, jiraInput, harness, model, selectedPersonaIds, reusedRunId]);
+  }, [draftKey, runId, step, scope, groupId, contextLinks, reviewContext, rfcInput, jiraInput, harness, model, selectedPersonaIds, excludedIds, reusedRunId]);
 
   function clearDraft() {
     try {
@@ -287,7 +315,6 @@ function AnalyzeContent() {
     const controller = new AbortController();
     fetchPersonas({ signal: controller.signal }).then((items) => {
       setPersonas(items);
-      setSelectedPersonaIds((current) => new Set([...current].filter((id) => items.some((persona) => persona.id === id))));
     }).catch((nextError) => !controller.signal.aborted && setPersonaError(nextError));
     return () => controller.abort();
   }, [runId]);
@@ -449,37 +476,37 @@ function AnalyzeContent() {
   }
 
   async function start() {
-    if (!executionReady || closedState || unsupportedGroup) return;
+    if (!executionReady || !targetReady || unsupportedGroup || !previewReady) return;
     setStatus('starting');
     setError(null);
     try {
+      const request = {
+        ...selectionBody, selectionDigest: preview.selectionDigest,
+        rfcUrl: contextLinks.find((item) => item.type === 'rfc')?.value || null,
+        jiraTickets: contextLinks.filter((item) => item.type === 'jira').map((item) => item.value),
+        reviewContext: reviewContext.trim() || null,
+        execution: { harness, model },
+      };
       if (scope === 'group') {
-        const run = await startGroupAnalysis(groupId, {
-          rfcUrl: contextLinks.find((item) => item.type === 'rfc')?.value || null,
-          jiraTickets: contextLinks.filter((item) => item.type === 'jira').map((item) => item.value),
-          reviewContext: reviewContext.trim() || null,
-          reviewPersonaIds: [...selectedPersonaIds],
-          execution: { harness, model },
-        });
+        const run = await startGroupAnalysis(groupId, request, { provider: targetProvider });
         clearDraft();
         router.replace(groupStartHistoryHref(run, currentUser?.id));
         return;
       }
-      const nextAnalysis = await startAnalysis({
-        mergeRequestId: mergeRequest.id,
-        personaIds: [IMPROVE_PERSONA],
-        rfcUrl: contextLinks.find((item) => item.type === 'rfc')?.value || null,
-        jiraTickets: contextLinks.filter((item) => item.type === 'jira').map((item) => item.value),
-        reviewContext: reviewContext.trim() || null,
-        reviewPersonaIds: [...selectedPersonaIds],
-          execution: { harness, model },
-      });
+      const nextAnalysis = await startAnalysis(request, { provider: targetProvider });
       setAnalysis(nextAnalysis);
       setRunId(nextAnalysis.runId);
       setStatus(['completed', 'failed'].includes(nextAnalysis.runStatus) ? 'completed' : 'polling');
       clearDraft();
-      router.replace(historyRunHref(nextAnalysis.runId, true));
+      router.replace(historyRunHref(nextAnalysis.runId, nextAnalysis.invokedBy === currentUser?.id));
     } catch (nextError) {
+      const refreshed = nextError.details?.details?.preview;
+      if (refreshed) {
+        setPreviewState({ body: selectionBody, targetId, selection: refreshed });
+        setError(new Error('The persona selection changed. Review the refreshed preview and confirm again.'));
+        setStatus('start-error');
+        return;
+      }
       setError(nextError);
       setStatus('start-error');
     }
@@ -547,13 +574,14 @@ function AnalyzeContent() {
     setSelectedPersonaIds((current) => {
       const next = new Set(current);
       if (next.has(personaId)) next.delete(personaId);
-      else if (next.size < 3) next.add(personaId);
+      else if (next.size < manualPickLimit) next.add(personaId);
       return next;
     });
   }
 
   function reuseRun(run) {
     setSelectedPersonaIds(new Set(runPersonaIds(run)));
+    setExcludedIds(run.personaSelection?.excludedReviewPersonaIds || []);
     if (run.execution?.model) {
       const previous = { harness: run.execution.harness || harness, model: run.execution.model };
       setExecution(executionOptions ? pickDefaultExecution(executionOptions, previous) : previous);
@@ -564,6 +592,7 @@ function AnalyzeContent() {
 
   function startFresh() {
     setSelectedPersonaIds(new Set());
+    setExcludedIds([]);
     setReusedRunId(null);
     setStep(2);
   }
@@ -624,10 +653,19 @@ function AnalyzeContent() {
     !mergeRequest?.reviewerIds.includes(candidate.id));
   const stepOrder = ['target', 'context', 'configure', 'summary'];
   const maxStep = stepOrder.length;
-  const currentStep = Math.min(step, maxStep);
+  const currentStep = targetReady ? Math.min(step, maxStep) : 1;
   const stepKey = stepOrder[currentStep - 1];
-  const stepBlocked = (key) => (key === 'target' && !selectedTarget) || (key === 'configure' && !executionReady);
+  const stepBlocked = (key) => (key === 'target' && !targetReady) || (key === 'configure' && !executionReady);
   const executionMissing = showStepIssues && !executionReady;
+  const displayedPreview = previewForTarget(preview, previewState, targetId);
+  const manualPickLimit = displayedPreview?.manualPickLimit ?? (displayedPreview ? 3 : null);
+  const subscribedPasses = subscribedPassCounts(displayedPreview);
+  function toggleSubscription(id) {
+    setExcludedIds((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
+  }
+  const previewStatus = currentPreview?.error ? <ErrorState title="Could not preview personas" error={currentPreview.error}
+    onRetry={() => { setPreviewState(null); setPreviewAttempt((n) => n + 1); }} /> : <LoadingState label="Resolving review personas" />;
+  const previewPanel = displayedPreview ? <PersonaPasses selection={displayedPreview} updating={!preview} members={scope === 'group' ? group?.members.map((entry) => entry.mergeRequest) : [mergeRequest]} onToggle={toggleSubscription} /> : previewStatus;
 
   function goToStep(target) {
     const destination = Math.max(1, Math.min(maxStep, target));
@@ -658,7 +696,7 @@ function AnalyzeContent() {
       <ol className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-2 font-mono text-[11px]">
         {stepOrder.map((key, index) => (
           <li key={key} className="flex items-center gap-2">
-            <button type="button" disabled={index + 1 > currentStep && !selectedTarget} onClick={() => goToStep(index + 1)} aria-current={currentStep === index + 1 ? 'step' : undefined} className={`grid h-6 w-6 place-items-center border transition-colors focus-visible:outline focus-visible:outline-accent disabled:cursor-not-allowed ${currentStep === index + 1 ? 'border-fg bg-fg text-surface' : currentStep > index + 1 ? 'border-ok text-ok' : 'border-border text-faint'}`}>{index + 1}</button>
+            <button type="button" disabled={index + 1 > currentStep && !targetReady} onClick={() => goToStep(index + 1)} aria-current={currentStep === index + 1 ? 'step' : undefined} className={`grid h-6 w-6 place-items-center border transition-colors focus-visible:outline focus-visible:outline-accent disabled:cursor-not-allowed ${currentStep === index + 1 ? 'border-fg bg-fg text-surface' : currentStep > index + 1 ? 'border-ok text-ok' : 'border-border text-faint'}`}>{index + 1}</button>
             {index + 1 < maxStep ? <span className="h-px w-5 bg-border" aria-hidden="true" /> : null}
           </li>
         ))}
@@ -699,8 +737,9 @@ function AnalyzeContent() {
               </div>
             ) : null}
             </>}
+            {targetIssue && <p className="mt-3 text-sm text-bad" role="alert">{targetIssue}</p>}
             {targetId ? <EarlierRuns key={`${scope}:${targetId}`} scope={scope} targetId={targetId}
-              onOpen={(id) => router.push(historyRunHref(id))} onReuse={reuseRun} onStartFresh={startFresh} /> : null}
+              onOpen={(id) => router.push(historyRunHref(id))} onReuse={targetReady ? reuseRun : null} onStartFresh={targetReady ? startFresh : null} /> : null}
           </Step> : null}
 
           {stepKey === 'context' ? <Step number="2" icon={FileText} title="Context for the review" description="Attach an RFC or Jira tickets so Improve can validate the implementation against its requirements.">
@@ -740,10 +779,11 @@ function AnalyzeContent() {
             <textarea id="review-context" className="mt-2 min-h-24 w-full resize-y border border-border-2 bg-surface-2 p-3 text-sm text-fg focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-[var(--accent-soft)] disabled:opacity-50" value={reviewContext} onChange={(event) => setReviewContext(event.target.value)} placeholder="Describe requirements, risk areas, or anything Improve should pay special attention to." disabled={!selectedTarget} maxLength={4000} />
           </Step> : null}
 
-          {stepKey === 'configure' ? <Step number="3" icon={LockKeyhole} title="Configure the review" description="Pick personas, the AI model, and reviewers. All optional except the model.">
+          {stepKey === 'configure' ? <Step number="3" icon={LockKeyhole} title="Configure the review" description="Choose the AI model and optional personas. For a single change, you can also assign people to review it.">
             <div className="grid gap-4">
-              <div className="border border-border bg-surface-2 p-4">
-                <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-fg"><LockKeyhole className="h-4 w-4 text-accent" aria-hidden="true" />Review personas</h3>
+              <section className="border border-border bg-surface-2 p-4">
+                <h3 className="flex items-center gap-2 font-display font-bold text-fg"><LockKeyhole className="h-4 w-4 text-accent" aria-hidden="true" />Review personas</h3>
+                <p className="my-3 text-sm text-muted">{selectedPersonaIds.size}{manualPickLimit != null && `/${manualPickLimit}`} manual picks. Subscribed personas are preselected; deselect one to skip it for this run.</p>
             {reusedRunId ? <p className="mb-3 border border-accent bg-[var(--accent-soft)] p-2.5 font-mono text-[10px] text-accent-ink">Prefilled from run {reusedRunId}</p> : null}
             {!personas && !personaError ? <LoadingState label="Loading review personas" /> : null}
             {personaError ? <ErrorState title="Could not load review personas" error={personaError} /> : null}
@@ -760,14 +800,34 @@ function AnalyzeContent() {
                 ))}
               </div> : null}
               {visiblePersonas.length ? <div className="grid gap-2 sm:grid-cols-2">{visiblePersonas.map((persona) => {
-                const selected = selectedPersonaIds.has(persona.id);
-                const disabled = !selected && selectedPersonaIds.size >= 3;
-                return <button key={persona.id} type="button" disabled={disabled} onClick={() => togglePersona(persona.id)} className={`flex items-start gap-3 border p-3 text-left transition-colors disabled:opacity-40 ${selected ? 'border-accent bg-[var(--accent-soft)]' : 'border-border bg-surface-2 hover:border-accent'}`} aria-pressed={selected}><span className="grid h-9 w-9 shrink-0 place-items-center bg-fg font-display font-bold text-surface">{persona.name[0]}</span><span className="min-w-0 flex-1"><span className="flex items-center gap-2 text-sm font-semibold text-fg">{persona.name}{persona.status === 'DRAFT' ? <Badge variant="warning">Draft</Badge> : null}</span><span className="mt-1 block text-xs leading-5 text-muted">{persona.summary}</span></span>{selected ? <Badge variant="success">Selected</Badge> : null}</button>;
-              })}</div> : <p className="text-sm text-muted">No personas match “{personaQuery.trim()}”.</p>}
-              <p className="mt-3 font-mono text-[10px] text-muted">{selectedPersonaIds.size}/3 selected · no selection runs standard Improve</p>
+                const manual = selectedPersonaIds.has(persona.id);
+                const passes = subscribedPasses.get(persona.id) || 0;
+                const selected = manual || (passes > 0 && !excludedIds.includes(persona.id));
+                const disabled = !manual && (!displayedPreview || (!passes && selectedPersonaIds.size >= manualPickLimit));
+                return <div key={persona.id} className={`border ${selected ? 'border-accent bg-[var(--accent-soft)]' : 'border-border bg-surface-2'}`}>
+                  <button type="button" disabled={disabled} aria-pressed={selected} onClick={() => {
+                    if (manual || !passes) togglePersona(persona.id);
+                    if (passes && manual) setExcludedIds(previous => [...new Set([...previous, persona.id])]);
+                    else if (passes) toggleSubscription(persona.id);
+                  }} className="flex w-full items-start gap-3 p-3 text-left hover:bg-[var(--ink-wash)] disabled:opacity-50">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center bg-fg font-display font-bold text-surface">{persona.name[0]}</span>
+                    <span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-fg">{persona.name}
+                      {persona.status === 'DRAFT' && <Badge variant="warning">Draft</Badge>}
+                      {passes > 0 && <Badge variant={selected ? 'success' : 'default'}>Subscribed</Badge>}
+                      {manual && <Badge variant="success">Selected</Badge>}
+                      {passes > 0 && !selected && <Badge>Skipped</Badge>}
+                    </span><span className="mt-1 block text-xs leading-5 text-muted">{persona.summary}</span></span>
+                  </button>
+                  {scope === 'group' && passes > 0 && passes < displayedPreview.passes.length && !manual && <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border px-3 py-1 text-xs text-muted">
+                    Subscribed in {passes} of {displayedPreview.passes.length} passes
+                    <Button size="xs" variant="link" disabled={selectedPersonaIds.size >= manualPickLimit} onClick={() => togglePersona(persona.id)}>Pick for all passes</Button>
+                  </div>}
+                </div>;
+              })}</div> : <p className="text-sm text-muted">{personaQuery.trim() ? `No personas match “${personaQuery.trim()}”.` : 'No personas available to add.'}</p>}
             </> : null}
-              </div>
-
+                {!displayedPreview && previewStatus}
+                {displayedPreview?.violations.map(message => <p role="alert" key={message} className="mt-2 text-sm text-bad">{message}</p>)}
+              </section>
               <div ref={executionPanelRef} className={`border bg-surface-2 p-4 ${executionMissing ? 'border-bad' : 'border-border'}`}>
                 <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-fg"><Cpu className="h-4 w-4 text-accent" aria-hidden="true" />AI execution</h3>
             <div className="flex items-center justify-end">
@@ -826,23 +886,21 @@ function AnalyzeContent() {
                 <div className="py-3"><dt className="font-mono text-xs text-muted">RFC</dt><dd className="mt-1 text-sm font-semibold text-fg">{contextLinks.some((item) => item.type === 'rfc') ? <a className="break-all font-mono text-xs text-accent-ink underline" href={contextLinks.find((item) => item.type === 'rfc').value} target="_blank" rel="noreferrer">{contextLinks.find((item) => item.type === 'rfc').value}</a> : <span className="text-muted">Not attached</span>}</dd></div>
                 <div className="py-3"><dt className="font-mono text-xs text-muted">Jira tickets</dt><dd className="mt-1 text-sm font-semibold text-fg">{contextLinks.some((item) => item.type === 'jira') ? <div className="flex flex-wrap gap-1.5">{contextLinks.filter((item) => item.type === 'jira').map((item) => <span key={item.value} className="border border-border bg-surface-2 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-fg">{item.value}</span>)}</div> : <span className="text-muted">None attached</span>}</dd></div>
                 <div className="py-3"><dt className="font-mono text-xs text-muted">Notes</dt><dd className="mt-1 text-sm font-semibold text-fg">{reviewContext.trim() ? <p className="line-clamp-3 whitespace-pre-wrap text-xs leading-5 text-muted">{reviewContext.trim()}</p> : <span className="text-muted">—</span>}</dd></div>
-                <div className="py-3"><dt className="font-mono text-xs text-muted">Personas</dt><dd className="mt-1 text-sm font-semibold text-fg">{selectedPersonaIds.size ? <div className="flex flex-wrap gap-1.5">{[...selectedPersonaIds].map((id) => <span key={id} className="inline-flex items-center gap-1.5 border border-border bg-surface-2 px-2 py-0.5 text-xs font-semibold text-fg"><span className="grid h-5 w-5 place-items-center bg-fg font-display text-[10px] font-bold text-surface">{(personas?.find((persona) => persona.id === id)?.name || id)[0]}</span>{personas?.find((persona) => persona.id === id)?.name || id}</span>)}</div> : 'Standard Improve'}</dd></div>
                 {scope === 'single' ? <div className="py-3"><dt className="font-mono text-xs text-muted">Reviewers</dt><dd className="mt-1 text-sm font-semibold text-fg">{mergeRequest ? reviewers.length ? <div className="flex flex-wrap gap-1.5">{reviewers.map((reviewer) => <span key={reviewer.id} className="border border-border bg-surface-2 px-2 py-0.5 text-xs font-semibold text-fg">{reviewer.name}</span>)}</div> : `None assigned on ${providerName}` : '—'}</dd></div> : null}
-                <div className="flex items-center justify-between gap-4 py-3"><dt className="font-mono text-xs text-muted">Status</dt><dd><Badge variant={selectedTarget ? 'success' : 'warning'}>{selectedTarget ? 'Ready' : 'Select scope'}</Badge></dd></div>
               </dl>
+              {previewPanel}
               <p className="mt-4 font-mono text-[10px] leading-4 text-muted">{scope === 'group' ? 'All member reviews and the combined review finish before findings are posted to each merge request or pull request.' : `Improve starts immediately and posts progress and suggestions directly on the ${providerName} ${mergeRequest?.provider === 'GITHUB' ? 'pull request' : 'merge request'}.`}</p>
-              {closedState ? <p className="mt-4 text-sm text-bad" role="alert">This change request is {closedState}. Analysis can only start on open change requests.</p> : null}
               {status === 'start-error' ? <ErrorState className="mt-4" title="Could not start analysis" error={startErrorMessage(error)} action={runningRunId(error) ? <a className="mt-3 inline-block text-sm text-accent-ink hover:underline" href={historyRunHref(runningRunId(error))}>View running analysis</a> : null} /> : null}
             </section>
           ) : null}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Button variant="secondary" onClick={() => setStep((value) => Math.max(1, Math.min(value, maxStep) - 1))} disabled={currentStep === 1}><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back</Button>
-            {stepKey !== 'summary' ? <Button onClick={() => goToStep(currentStep + 1)} disabled={currentStep === 1 && !selectedTarget}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button> : (
+            {stepKey !== 'summary' ? <Button onClick={() => goToStep(currentStep + 1)} disabled={!targetReady}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button> : (
               <div className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => router.push('/queue')}>Cancel</Button>
                 {unsupportedGroup ? <p className="font-mono text-xs text-bad">Group analysis needs every member on the same forge. Keep only GitLab merge requests or only GitHub pull requests in this group.</p> : null}
-                <Button size="lg" onClick={start} disabled={!executionReady || !selectedTarget || Boolean(closedState) || unsupportedGroup || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
+                <Button size="lg" onClick={start} disabled={!previewReady || !executionReady || !targetReady || unsupportedGroup || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
               </div>
             )}
           </div>

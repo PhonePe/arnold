@@ -22,6 +22,7 @@ import com.phonepe.arnold.core.config.AerospikeStorageConfiguration;
 import com.phonepe.arnold.core.config.AnalysisConfiguration;
 import com.phonepe.arnold.core.config.CopilotConfiguration;
 import com.phonepe.arnold.core.config.OpenCodeConfiguration;
+import com.phonepe.arnold.core.config.PersonaSubscriptionConfiguration;
 import com.phonepe.arnold.core.config.GitLabSyncConfiguration;
 import com.phonepe.arnold.core.config.GitLabConfiguration;
 import com.phonepe.arnold.core.config.RepositorySyncConfiguration;
@@ -50,6 +51,9 @@ public class ArnoldCoreConfiguration {
     private UserSyncConfiguration userSyncConfiguration;
     private RepositorySyncConfiguration repositorySync = RepositorySyncConfiguration.defaults();
     private boolean forgeCatalogBackfillEnabled;
+    @Valid
+    @javax.validation.constraints.NotNull
+    private PersonaSubscriptionConfiguration personaSubscriptions = new PersonaSubscriptionConfiguration();
     private GitLabSyncConfiguration gitlabSyncConfiguration;
     private GitLabConfiguration gitlabConfiguration;
     @Valid

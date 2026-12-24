@@ -30,6 +30,56 @@ const scmAuthSource = (await readFile(new URL('./scm-auth.mjs', import.meta.url)
   .replace(/^export /gm, '');
 const prelude = `${errorSource}\n${scmAuthSource}`;
 
+test('group preview and start keep the same manual picks and skips; a stale start exposes the fresh preview', async () => {
+  const requests = [];
+  const selection = { selectionDigest: 'new', assignments: 8, violations: [] };
+  const body = { reviewPersonaIds: ['performance'], excludedReviewPersonaIds: ['security'] };
+  const context = vm.createContext({ Headers, fetch: async (url, options) => {
+    requests.push([url, JSON.parse(options.body)]);
+    return url.endsWith('/preview') ? Response.json({ success: true, response: selection })
+      : Response.json({ details: { preview: selection } }, { status: 409 });
+  } });
+  vm.runInContext(`${prelude}\n${source}`, context);
+  assert.deepEqual(await context.previewPersonas('a/b', body), selection);
+  const start = { ...body, selectionDigest: 'old' };
+  await assert.rejects(context.startGroupAnalysis('a/b', start),
+    (error) => error.status === 409 && error.details.details.preview.selectionDigest === 'new');
+  assert.deepEqual(requests, [
+    ['/api/merge-request-groups/v1/a%2Fb/analyses/preview', body],
+    ['/api/merge-request-groups/v1/a%2Fb/analyses', start],
+  ]);
+});
+
+test('removing a direct subscription targets the selected scope, not an inherited namespace', async () => {
+  const requests = [];
+  const context = vm.createContext({ Headers, fetch: async (url, options) => {
+    requests.push([url, options.method]);
+    return Response.json({ personaIds: [], inherited: { security: ['namespace: payments'] } });
+  } });
+  vm.runInContext(`${prelude}\n${source}`, context);
+  const result = await context.changeSubscription('gitlab:42', 'security', false);
+  assert.deepEqual(result.inherited.security, ['namespace: payments']);
+  await context.changeSubscription(null, 'security', false);
+  assert.deepEqual(requests, [
+    ['/api/persona-subscriptions/v1/shared/gitlab%3A42/security', 'DELETE'],
+    ['/api/persona-subscriptions/v1/mine/security', 'DELETE'],
+  ]);
+});
+
+test('group preview sends a legacy GitLab authorization error to reconnect only for GitLab', async () => {
+  for (const [provider, expectedEvents] of [['GITLAB', 2], ['GITHUB', 0]]) {
+    const events = [];
+    const context = vm.createContext({
+      Headers, Event, CustomEvent,
+      fetch: async () => Response.json({ errorCode: 2000 }, { status: 401 }),
+      window: { dispatchEvent: (event) => events.push(event.type) },
+    });
+    vm.runInContext(`${prelude}\n${source}`, context);
+    await assert.rejects(context.previewPersonas('group', {}, { provider }), (error) => error.status === 401);
+    assert.equal(events.length, expectedEvents);
+  }
+});
+
 test('group polling opts out of live verification without changing the normal detail URL', async () => {
   const requests = [];
   const context = vm.createContext({ Headers, fetch: async (url) => {

@@ -35,6 +35,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class ClioAnalysisDispatcherTest {
@@ -96,6 +97,27 @@ class ClioAnalysisDispatcherTest {
                 "ARNOLD_MERGE_REQUEST_ID", "gitlab:42:12",
                 "REVIEW_PERSONA_REFS", "mamori@3,sai@1"
         )));
+    }
+
+    @Test
+    void testDispatch_shouldRejectAboveInlineByteLimit() throws Exception {
+        final var mr = mock(ChangeRequestRecord.class);
+        when(mr.webUrl()).thenReturn("https://example.test/repo/pull/1");
+        when(changeRequestStore.get("mr")).thenReturn(Optional.of(mr));
+        final var personas = List.of(new ReviewPersonaSnapshot("p", "Policy", "Review \u6f22", 2));
+        final var json = new ObjectMapper().writeValueAsString(personas);
+        final var bytes = json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        final var expected = new java.util.HashMap<>(Map.of("WORKFLOW", "improve", "MR_LINK", mr.webUrl(),
+                "ARNOLD_RUN_ID", "run", "ARNOLD_MERGE_REQUEST_ID", "mr"));
+        config.getAnalysisConfiguration().setMaxInlinePersonaBytes(bytes);
+        dispatcher.dispatch("mr", "run", "improve", null, List.of(), null, personas, null);
+        expected.put("REVIEW_PERSONAS_JSON", json);
+        verify(gitLabClient).submit(expected);
+        config.getAnalysisConfiguration().setMaxInlinePersonaBytes(bytes - 1);
+        final var error = assertThrows(com.phonepe.arnold.core.exception.ArnoldError.class,
+                () -> dispatcher.dispatch("mr", "run", "improve", null, List.of(), null, personas, null));
+        org.junit.jupiter.api.Assertions.assertTrue(error.getParsedMessage().contains("inline runner payload limit"));
+        verifyNoMoreInteractions(gitLabClient);
     }
 
     @Test

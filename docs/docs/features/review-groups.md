@@ -16,6 +16,11 @@ Groups appear under **Review groups** in your inbox. Removing a group can be und
 Use **Analyse group** on the group, or **Run Analysis → Change group**. Context, personas and model work as for a
 single change.
 
+Personal subscriptions and manual picks apply to every member and the combined review. Project and
+namespace subscriptions apply only to matching members. Preview counts specialist assignments, not
+unique persona names: one persona reviewing two members and the combined pass counts as three.
+The default maximum is 60 assignments per group and 12 distinct personas per pass. Skips are run-wide.
+
 The `group_review` workflow:
 
 1. checks out every member at its pinned head commit (separate checkouts, even for MRs in the same repository);

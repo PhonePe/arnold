@@ -151,6 +151,12 @@ serviceCoreConfiguration:
     personaSet:
       namespace: test
       set: arnold-persona-v1
+    personaSubscriptionSet:
+      namespace: test
+      set: arnold-persona-subscription-v1
+    personaSubscriptionAuditSet:
+      namespace: test
+      set: arnold-persona-sub-audit-v1
     forgeProjectSet:
       namespace: test
       set: arnold-forge-project-v1
@@ -180,6 +186,11 @@ serviceCoreConfiguration:
 
   # Enable only after every replica observes projects during live change-request sync.
   forgeCatalogBackfillEnabled: ${ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED:-false}
+  personaSubscriptions:
+    maxManualPicks: 3
+    maxPerScope: 12
+    maxPerPass: 12
+    maxGroupAssignments: 60
 
   gitlabSyncConfiguration:
     webhookSecret: ${GITLAB_WEBHOOK_SECRET:-local-webhook-secret}
@@ -210,8 +221,12 @@ serviceCoreConfiguration:
     webhookSecret: ${GITHUB_APP_WEBHOOK_SECRET:-}
 
   # Where review workflows run: LOCAL (self-hosted `arnold-runner worker`), GITLAB (CI pipelines) or GITHUB (Actions).
+  analysisConfiguration:
+    maxInlinePersonaBytes: ${ARNOLD_MAX_INLINE_PERSONA_BYTES:-8192}
+    personaDelivery: ${ARNOLD_PERSONA_DELIVERY:-INLINE}
   runner:
     mode: ${ARNOLD_RUNNER_MODE:-LOCAL}
+    supportsResolvedPersonas: false
     local:
       leaseSeconds: 300
       maxAttempts: 2

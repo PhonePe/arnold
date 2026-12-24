@@ -920,6 +920,7 @@ class PrepareGroupMembers(Node):
         )
         prepared = {}
         changes = {}
+        member_personas = manifest.get("memberReviewPersonas")
         for index, member in enumerate(members):
             mid = member["mergeRequestId"]
             shared["states"][mid] = "reviewed" if mid in shared["member_reviews"] else "preparing"
@@ -928,7 +929,7 @@ class PrepareGroupMembers(Node):
                 prepared[mid], changes[mid] = prepare(
                     member,
                     manifest["context"],
-                    manifest["reviewPersonas"],
+                    manifest["reviewPersonas"] if member_personas is None else member_personas[mid],
                     root,
                     index,
                 )

@@ -1,0 +1,16 @@
+{
+  "properties": {
+    "personaSourceVersion": { "type": "integer" },
+    "manualReviewPersonaIds": { "type": "text", "fields": { "keyword": { "type": "keyword" } } },
+    "automaticReviewPersonaIds": { "type": "text", "fields": { "keyword": { "type": "keyword" } } },
+    "combinedReviewPersonaIds": { "type": "keyword" },
+    "memberSelections": {
+      "type": "nested",
+      "properties": {
+        "mergeRequestId": { "type": "keyword" },
+        "manualReviewPersonaIds": { "type": "keyword" },
+        "automaticReviewPersonaIds": { "type": "keyword" }
+      }
+    }
+  }
+}

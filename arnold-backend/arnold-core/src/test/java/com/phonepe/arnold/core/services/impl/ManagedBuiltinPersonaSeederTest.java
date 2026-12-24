@@ -83,13 +83,13 @@ class ManagedBuiltinPersonaSeederTest {
     void testStart_shouldExposePublishedDefaults_whenStoreIsEmpty() {
         new ManagedBuiltinPersonaSeeder(store).start();
 
-        final var service = new PersonaServiceImpl(store);
+        final var service = new PersonaServiceImpl(store, mock(PersonaSubscriptionService.class));
         final var catalog = service.list("reader");
         assertEquals(4, catalog.size());
         assertEquals(Set.of("mamori", "hayai", "kozo", "shinrai"),
                 Set.copyOf(catalog.stream().map(PersonaResponse::id).toList()));
         assertTrue(catalog.stream().allMatch(persona -> persona.systemOwned() && persona.version() == 1));
-        final var reviewer = service.resolveForAnalysis("reader", List.of("hayai")).get(0);
+        final var reviewer = service.get("reader", "hayai");
         assertTrue(reviewer.instructions().contains("Prioritize algorithmic complexity"));
     }
 
@@ -108,7 +108,7 @@ class ManagedBuiltinPersonaSeederTest {
         assertEquals(4, records.size());
         assertEquals(afterFirstStart, records);
         assertEquals(existing, store.get("mamori").orElseThrow());
-        final var catalog = new PersonaServiceImpl(store).list("reader");
+        final var catalog = new PersonaServiceImpl(store, mock(PersonaSubscriptionService.class)).list("reader");
         assertEquals(Set.of("hayai", "kozo", "shinrai"),
                 Set.copyOf(catalog.stream().map(PersonaResponse::id).toList()));
     }

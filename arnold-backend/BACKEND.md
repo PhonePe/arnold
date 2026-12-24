@@ -136,6 +136,25 @@ At startup Arnold inserts the four bundled personas into Aerospike by ID (`mamor
 Existing records are never overwritten or republished. The catalog and analysis selection read only from Aerospike.
 Contributors can edit, publish and unpublish system personas, but cannot delete them.
 
+### Persona subscriptions
+
+`/persona-subscriptions/v1` exposes `GET /mine`, `PUT|DELETE /mine/{persona}` and
+`GET /counts/{persona}` (aggregate counts only). Superadmins use `GET /targets`, `GET /shared/{key}` and
+`PUT|DELETE /shared/{key}/{persona}`; use the opaque key returned by `/targets`, not a path.
+Shared changes retain actor, time, action and scope version in `arnold-persona-sub-audit-v1`.
+Deleting a draft removes its indexed memberships; unpublishing keeps them paused.
+
+Set `serviceCoreConfiguration.personaSubscriptions.maxManualPicks` directly in the backend YAML and restart the backend to apply it.
+The default is `3`; `0` disables manual selection without disabling subscriptions.
+The same block accepts positive `maxPerScope` (12),
+`maxPerPass` (12), and `maxGroupAssignments` (60). A shared addition exceeding a limit returns HTTP 409
+with `details.limit` and `details.affected` (path or scope to projected count). A concurrent provider-wide
+edit also returns 409 and can be retried. Memberships, audit and ancestor links are durable Aerospike data;
+the backend needs permission to create list indexes on the subscription and forge-project sets. Upgrade all
+catalog writers before configuring shared defaults. The first namespace addition indexes pre-existing
+projects from the local catalog; it does not scan change requests. At preview/start, missing or day-old
+project ancestry is refreshed from the forge and a verification failure returns a retryable 503.
+
 ### Plugins
 
 Organisation-specific code (identity, configuration, catalogs, exporters) is a plugin jar, never a fork. Loading is in
@@ -165,11 +184,27 @@ no run, and a null head SHA. Check `outcome`, not `state`, to distinguish failur
   `INLINE` (default, sends `REVIEW_PERSONAS_JSON`) or `FETCH` (sends refs; runner calls
   `GET /analysis-callbacks/v1/runs/{runId}/personas`). Findings and notes carry `personaId`/`personaVersion`; notes
   also carry `<!-- arnold-persona:{runId}:{personaId}@{version} -->`. The run's snapshot version is authoritative.
+  Inline mode switches to version refs if the serialized UTF-8 persona array exceeds
+  `analysisConfiguration.maxInlinePersonaBytes` (`ARNOLD_MAX_INLINE_PERSONA_BYTES`, default 8192).
+  This leaves headroom below a 10,000-character CI variable limit; use a smaller budget or `FETCH`
+  if your deployment imposes tighter restrictions.
+- **Subscription rollout.** Leave `runner.supportsResolvedPersonas`
+  off until the configured CI ref supports member-specific policies and larger lists. In LOCAL mode,
+  stop old workers claiming jobs and drain their active jobs before enabling the setting. To roll back,
+  disable new-format dispatch and drain all queued and running new-format jobs before admitting old workers.
 - **Groups.** `POST /merge-request-groups/v1/mine/{groupId}/analyses` pins member revisions and dispatches
   `WORKFLOW=group_review`. Callbacks under `/group-analysis-callbacks/v1/{runId}` checkpoint per-member results so
   retries (`POST /group-analyses/v1/{runId}/retry`) skip finished work. Publication states are `pending`, `posted`,
   `failed`, `unknown`; unconfirmed writes are reconciled, never blindly reposted. Executions expire after three hours.
   Requires `groupAnalysisRunSet`.
+- **Selection preview.** POST the start body to `/analyses/v1/preview` or
+  `/merge-request-groups/v1/{groupId}/analyses/preview`. `reviewPersonaIds` are manual picks (bounded by `maxManualPicks`);
+  `excludedReviewPersonaIds` skips automatic matches for this run. Passes report effective counts, versions and
+  sources, including skipped matches. Send `selectionDigest` back on start to detect policy changes (409,
+  `details.preview`). A mismatched active start returns 409 with `details.runId`; matching starts reuse the run.
+  Selection snapshots in `personaSelection` retain the intent and versioned provenance, independent of later edits.
+  Group manifests expose combined definitions in `reviewPersonas`, and each member's definitions under
+  `memberReviewPersonas[mergeRequestId]`. A missing mapping denotes a legacy shared list.
 
 ### Review feedback and metrics
 

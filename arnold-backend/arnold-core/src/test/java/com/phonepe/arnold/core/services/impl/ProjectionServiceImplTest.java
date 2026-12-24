@@ -86,6 +86,8 @@ class ProjectionServiceImplTest {
         assertEquals("10", document.repositoryId());
         assertEquals(12, document.number());
         assertEquals(List.of("p1@3"), document.personaVersions());
+        assertEquals(List.of("p1"), document.manualReviewPersonaIds());
+        assertEquals(List.of(), document.automaticReviewPersonaIds());
         assertEquals(1, document.succeededPersonas());
         assertEquals(1, document.failedPersonas());
         assertEquals(1, document.postedFindings());

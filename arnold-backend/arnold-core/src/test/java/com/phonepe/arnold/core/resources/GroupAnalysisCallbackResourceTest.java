@@ -83,7 +83,7 @@ class GroupAnalysisCallbackResourceTest {
         final var run = mock(GroupAnalysisResponse.class);
         when(run.members()).thenReturn(List.of(member));
         when(service.manifest("run", "execution"))
-                .thenReturn(new GroupAnalysisResponse.Manifest(run, null, List.of(), false, Map.of()));
+                .thenReturn(new GroupAnalysisResponse.Manifest(run, null, List.of(), false, Map.of(), Map.of()));
         final var resource = new GroupAnalysisCallbackResource(service, github);
         assertThrows(ArnoldError.class, () -> resource.githubToken("run", "execution", 43));
         verifyNoInteractions(github);

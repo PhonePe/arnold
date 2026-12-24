@@ -186,6 +186,20 @@ public class DBModule extends AbstractModule {
 
     @Provides
     @Singleton
+    @AerospikeSets.PersonaSubscription
+    public NamespaceSet personaSubscriptionSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
+        return storageConfiguration.personaSubscriptionSetOrDefault();
+    }
+
+    @Provides
+    @Singleton
+    @AerospikeSets.PersonaSubscriptionAudit
+    public NamespaceSet personaSubscriptionAuditSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
+        return storageConfiguration.personaSubscriptionAuditSetOrDefault();
+    }
+
+    @Provides
+    @Singleton
     @AerospikeSets.ForgeProject
     public NamespaceSet forgeProjectSet(final @Config AerospikeStorageConfiguration storageConfiguration) {
         return storageConfiguration.forgeProjectSetOrDefault();

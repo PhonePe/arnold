@@ -17,22 +17,33 @@
 package com.phonepe.arnold.core.storage.aerospike;
 
 import com.aerospike.client.IAerospikeClient;
+import com.aerospike.client.exp.Exp;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.livetheoogway.crudstore.aerospike.AerospikeStore;
-import com.livetheoogway.crudstore.aerospike.DefaultErrorHandler;
+import com.livetheoogway.crudstore.aerospike.RecordDetails;
 import com.phonepe.arnold.core.config.AerospikeStorageConfiguration;
 import com.phonepe.arnold.core.model.analysis.GroupAnalysisRun;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import java.util.List;
 
 @Singleton
-public class AerospikeGroupAnalysisRunStore extends AerospikeStore<GroupAnalysisRun> {
+public class AerospikeGroupAnalysisRunStore extends PolicyScopeStore<GroupAnalysisRun> {
     @Inject
     public AerospikeGroupAnalysisRunStore(final IAerospikeClient client,
                                           final @Config AerospikeStorageConfiguration configuration,
                                           final ObjectMapper mapper) {
-        super(client, configuration.groupAnalysisRunSet(), mapper, GroupAnalysisRun.class, new DefaultErrorHandler<>());
+        super(client, configuration.groupAnalysisRunSet(), mapper, GroupAnalysisRun.class, true);
+    }
+
+    @Override
+    protected RecordDetails recordDetails(GroupAnalysisRun run, List<String> ignored) throws JsonProcessingException {
+        return indexedRecord(run, List.of(run.result().groupId()));
+    }
+
+    public List<GroupAnalysisRun> recentLegacyRuns(long maxAgeMs) {
+        return scan(Exp.and(missingIndex(), Exp.lt(Exp.sinceUpdate(), Exp.val(maxAgeMs))));
     }
 }

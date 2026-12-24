@@ -31,6 +31,10 @@ over general; the earliest persona in the selection order wins among personas).
 
 ## MR group analysis
 
+New group manifests supply `memberReviewPersonas` keyed by change ID. Each member receives only its
+effective reviewers; `reviewPersonas` contains the policies shared with the combined pass. Old manifests
+without a member mapping continue to apply their shared list to every member.
+
 Arnold triggers `WORKFLOW=group_review` with `ARNOLD_RUN_ID` and `EXECUTION_ID`. Run locally with:
 
 ```bash

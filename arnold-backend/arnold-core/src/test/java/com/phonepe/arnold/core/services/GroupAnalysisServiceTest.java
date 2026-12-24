@@ -67,7 +67,7 @@ class GroupAnalysisServiceTest {
                 .when(store).checkAndUpdate(any(GroupAnalysisRun.class), anyLong());
         final var signals = mock(com.phonepe.arnold.core.events.ArnoldSignalPublisher.class);
         final var service = new GroupAnalysisService(store, mock(AerospikeMergeRequestGroupStore.class),
-                mock(ChangeRequestService.class), mock(PersonaService.class), mock(RunnerDispatcher.class),
+                mock(ChangeRequestService.class), mock(com.phonepe.arnold.core.services.impl.PersonaSelectionResolver.class), mock(RunnerDispatcher.class),
                 mock(LeaderElectionService.class), signals, mock(com.phonepe.arnold.core.services.impl.ProjectionQueue.class));
 
         service.update("run", update(2, "completed"));
@@ -142,7 +142,7 @@ class GroupAnalysisServiceTest {
         final var store = mock(AerospikeGroupAnalysisRunStore.class);
         when(store.get("run")).thenReturn(Optional.of(run()));
         final var service = new GroupAnalysisService(store, mock(AerospikeMergeRequestGroupStore.class),
-                mock(ChangeRequestService.class), mock(PersonaService.class), mock(RunnerDispatcher.class),
+                mock(ChangeRequestService.class), mock(com.phonepe.arnold.core.services.impl.PersonaSelectionResolver.class), mock(RunnerDispatcher.class),
                 mock(LeaderElectionService.class), mock(com.phonepe.arnold.core.events.ArnoldSignalPublisher.class),
                 mock(com.phonepe.arnold.core.services.impl.ProjectionQueue.class));
         assertEquals("run", service.get("run").runId());
@@ -167,7 +167,7 @@ class GroupAnalysisServiceTest {
     void testGet_shouldAdvanceResponseTimestamp_whenExecutionTimesOut() {
         final var store = mock(AerospikeGroupAnalysisRunStore.class);
         final var service = new GroupAnalysisService(store, mock(AerospikeMergeRequestGroupStore.class),
-                mock(ChangeRequestService.class), mock(PersonaService.class), mock(RunnerDispatcher.class),
+                mock(ChangeRequestService.class), mock(com.phonepe.arnold.core.services.impl.PersonaSelectionResolver.class), mock(RunnerDispatcher.class),
                 mock(LeaderElectionService.class), mock(com.phonepe.arnold.core.events.ArnoldSignalPublisher.class),
                 mock(com.phonepe.arnold.core.services.impl.ProjectionQueue.class));
         final var expired = run().withExecutionStartedAt(System.currentTimeMillis() - 3 * 60 * 60 * 1000L - 1000);
@@ -192,18 +192,19 @@ class GroupAnalysisServiceTest {
         final var personas = mock(PersonaService.class);
         final var pipelines = mock(RunnerDispatcher.class);
         final var locks = mock(LeaderElectionService.class);
-        final var service = new GroupAnalysisService(store, groups, changes, personas, pipelines, locks, mock(com.phonepe.arnold.core.events.ArnoldSignalPublisher.class),
+        final var service = new GroupAnalysisService(store, groups, changes,
+                com.phonepe.arnold.core.services.impl.PersonaSelectionResolverTest.resolver(personas), pipelines, locks, mock(com.phonepe.arnold.core.events.ArnoldSignalPublisher.class),
                 mock(com.phonepe.arnold.core.services.impl.ProjectionQueue.class));
         final var saved = new java.util.concurrent.atomic.AtomicReference<GroupAnalysisRun>();
         final var group = new com.phonepe.arnold.core.model.mergequeue.MergeRequestGroup("group", "owner", "Feature",
                 List.of("gitlab:1:1", "gitlab:2:1"), 1, 1);
         when(groups.get("group")).thenReturn(Optional.of(group));
-        when(personas.resolveForAnalysis(anyString(), any())).thenReturn(List.of(
-                new com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot(
-                        "security", "Security", "Review security risks", 2)));
+        when(personas.get("owner", "security")).thenReturn(new com.phonepe.arnold.models.persona.PersonaResponse(
+                "security", "Security", "", "Review security risks", null, null, "owner", null,
+                com.phonepe.arnold.models.persona.PersonaStatus.PUBLISHED, false, 2, 0, 0));
         when(locks.acquireOrRenew(anyString(), anyString(), anyLong())).thenReturn(new LeaderElectionService.Leadership(true, "worker", Long.MAX_VALUE));
         when(pipelines.submit(anyMap())).thenReturn(77L);
-        when(store.list()).thenAnswer(call -> saved.get() == null ? List.of() : List.of(saved.get()));
+        when(store.getByRefId(group.id())).thenAnswer(call -> saved.get() == null ? List.of() : List.of(saved.get()));
         doAnswer(call -> { saved.set(call.getArgument(0)); return null; }).when(store).create(any(GroupAnalysisRun.class));
         when(store.getWithVersion(anyString())).thenAnswer(call -> Optional.of(com.livetheoogway.crudstore.core.Versioned.of(saved.get(), 1L)));
         doAnswer(call -> { saved.set(call.getArgument(0)); return null; }).when(store).checkAndUpdate(any(GroupAnalysisRun.class), anyLong());
@@ -211,6 +212,7 @@ class GroupAnalysisServiceTest {
             final var id = "gitlab:" + projectId + ":1";
             final var url = "https://gitlab.example/repo/" + projectId;
             final var stored = mock(com.phonepe.arnold.core.model.vcs.ChangeRequestRecord.class);
+            when(stored.id()).thenReturn(id);
             when(stored.provider()).thenReturn(com.phonepe.arnold.core.model.vcs.VersionControlProviderType.GITLAB);
             when(stored.webUrl()).thenReturn(url);
             when(stored.headSha()).thenReturn("head-" + projectId);
@@ -255,23 +257,23 @@ class GroupAnalysisServiceTest {
         clearInvocations(personas);
 
         final var newer = saved.get().withId("newer-run").withResult(first.withRunId("newer-run"));
-        when(store.list()).thenAnswer(call -> List.of(saved.get(), newer));
+        when(store.getByRefId(group.id())).thenAnswer(call -> List.of(saved.get(), newer));
         clearInvocations(locks, pipelines, store);
         assertThrows(RuntimeException.class, () -> service.retry("owner", first.runId()));
         verify(pipelines, never()).submit(anyMap());
         verify(store, never()).checkAndUpdate(any(GroupAnalysisRun.class), any());
         final var order = inOrder(locks, store);
         order.verify(locks).acquireOrRenew(eq("group-analysis:group"), anyString(), eq(120_000L));
-        order.verify(store).list();
+        order.verify(store).getByRefId(group.id());
         order.verify(locks).release(eq("group-analysis:group"), anyString());
 
-        when(store.list()).thenAnswer(call -> List.of(saved.get()));
+        when(store.getByRefId(group.id())).thenAnswer(call -> List.of(saved.get()));
         when(locks.acquireOrRenew(anyString(), anyString(), anyLong()))
                 .thenReturn(new LeaderElectionService.Leadership(false, "other-worker", Long.MAX_VALUE));
         clearInvocations(locks, store);
         assertThrows(RuntimeException.class, () -> service.retry("owner", first.runId()));
         verify(pipelines, never()).submit(anyMap());
-        verify(store, never()).list();
+        verify(store, never()).getByRefId(anyString());
         verify(locks, never()).release(anyString(), anyString());
         when(locks.acquireOrRenew(anyString(), anyString(), anyLong()))
                 .thenReturn(new LeaderElectionService.Leadership(true, "worker", Long.MAX_VALUE));
@@ -280,7 +282,7 @@ class GroupAnalysisServiceTest {
         assertEquals("owner", retry.invokedBy());
         final var retryOrder = inOrder(locks, store, pipelines);
         retryOrder.verify(locks).acquireOrRenew(eq("group-analysis:group"), anyString(), eq(120_000L));
-        retryOrder.verify(store).list();
+        retryOrder.verify(store).getByRefId(group.id());
         retryOrder.verify(store).checkAndUpdate(argThat(run -> "queued".equals(run.result().runStatus())
                 && run.result().pipelineId() == null), any());
         retryOrder.verify(pipelines).submit(anyMap());
@@ -365,7 +367,7 @@ class GroupAnalysisServiceTest {
                 .withFindings(List.of(finding)))));
         when(groups.get("group")).thenReturn(Optional.empty());
         final var service = new GroupAnalysisService(store, groups, mock(ChangeRequestService.class),
-                mock(PersonaService.class), pipelines, mock(LeaderElectionService.class),
+                com.phonepe.arnold.core.services.impl.PersonaSelectionResolverTest.resolver(mock(PersonaService.class)), pipelines, mock(LeaderElectionService.class),
                 mock(com.phonepe.arnold.core.events.ArnoldSignalPublisher.class),
                 mock(com.phonepe.arnold.core.services.impl.ProjectionQueue.class));
         assertThrows(RuntimeException.class, () -> service.retry("owner", "run"));

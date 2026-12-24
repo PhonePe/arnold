@@ -20,6 +20,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.livetheoogway.crudstore.core.Id;
+import com.phonepe.arnold.models.mergerequest.MergeRequestResponse;
 import lombok.With;
 
 import java.util.List;
@@ -167,5 +168,17 @@ public record ChangeRequestRecord(
 
     public static String key(final VersionControlProviderType provider, final String repositoryId, final long number) {
         return provider.name().toLowerCase() + ":" + repositoryId + ":" + number;
+    }
+
+    public static ChangeRequestRecord fromResponse(final MergeRequestResponse change, final boolean archived) {
+        final var provider = change.provider() == null ? VersionControlProviderType.GITLAB
+                : VersionControlProviderType.valueOf(change.provider().toUpperCase(Locale.ROOT));
+        return new ChangeRequestRecord(change.id(), provider, change.repositoryId(), change.providerId(),
+                change.number(), change.repositoryPath(), change.title(), change.description(), change.webUrl(),
+                change.sourceBranch(), change.targetBranch(), change.headSha(), change.state(), change.mergeStatus(),
+                change.draft(), change.authorId(), change.authorName(), change.assigneeIds(), change.assigneeNames(),
+                change.reviewerIds(), change.reviewerNames(), List.of(), change.labels(), change.createdAt(),
+                change.mergedAt(), change.closedAt(), change.hasConflicts(), change.blockingDiscussionsResolved(),
+                change.providerUpdatedAt(), change.lastSyncedAt(), archived);
     }
 }
