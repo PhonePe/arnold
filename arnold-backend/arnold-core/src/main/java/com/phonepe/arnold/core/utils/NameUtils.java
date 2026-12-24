@@ -26,6 +26,14 @@ import java.util.stream.Collectors;
 @UtilityClass
 public class NameUtils {
 
+    public String displayName(final String name, final String email) {
+        return isPersonName(name) ? name.trim() : sanitizedName(email);
+    }
+
+    public boolean isPersonName(final String name) {
+        return name != null && !name.isBlank() && !name.contains("@") && name.codePoints().anyMatch(Character::isLetter);
+    }
+
     public String sanitizedName(ArnoldPrincipal principal) {
         if (!Strings.isNullOrEmpty(principal.getDisplayName())) {
             return sanitizedName(principal.getDisplayName());

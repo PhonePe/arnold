@@ -40,7 +40,8 @@ class VersionControlSyncServiceImplTest {
         final var comments = mock(AerospikeCommentStore.class);
         final var projections = mock(AerospikeProjectionEventStore.class);
         final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> machine = mock(StateMachine.class);
-        final var service = new VersionControlSyncServiceImpl(changes, comments, new ProjectionQueue(projections), machine);
+        final var catalog = mock(ForgeCatalogService.class);
+        final var service = new VersionControlSyncServiceImpl(changes, comments, new ProjectionQueue(projections), machine, catalog);
         final var record = new ChangeRequestRecord("gitlab:10:12", VersionControlProviderType.GITLAB, "10", "100", 12,
                 "acme/test", "Feature", "Description", "url", "feature", "main", "sha", "closed", "not_open",
                 false, 1L, List.of(), List.of(), List.of(), 10, 20);
@@ -48,6 +49,7 @@ class VersionControlSyncServiceImplTest {
         when(changes.synchronize(record)).thenReturn(false, true);
 
         assertFalse(service.synchronize(event));
+        verify(catalog).observe(record, null);
         verifyNoInteractions(machine, projections, comments);
         assertTrue(service.synchronize(event));
         verify(machine).tryFire(eq(record.id()), any());

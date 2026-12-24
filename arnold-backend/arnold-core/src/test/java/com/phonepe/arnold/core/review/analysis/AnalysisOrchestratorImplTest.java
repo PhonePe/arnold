@@ -20,6 +20,8 @@ import com.phonepe.arnold.core.services.impl.ProjectionQueue;
 import com.livetheoogway.crudstore.core.Versioned;
 import com.phonepe.arnold.core.events.ArnoldSignal;
 import com.phonepe.arnold.core.events.ExportEvent;
+import com.phonepe.arnold.core.exception.ArnoldError;
+import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.analysis.AnalysisRun;
 import com.phonepe.arnold.core.model.analysis.PersonaReviewResult;
 import com.phonepe.arnold.core.model.events.NotificationRequested;
@@ -28,6 +30,9 @@ import com.phonepe.arnold.core.model.review.ReviewEventPayload;
 import com.phonepe.arnold.core.model.review.ReviewState;
 import com.phonepe.arnold.core.model.review.ReviewStateData;
 import com.phonepe.arnold.core.services.AnalysisDispatcher;
+import com.phonepe.arnold.core.services.AnalysisExecutionService;
+import com.phonepe.arnold.core.services.AnalysisExecutionService.PreparedSelection;
+import com.phonepe.arnold.models.analysis.ExecutionOptions;
 import com.phonepe.arnold.core.statemachine.StateMachine;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,18 +61,22 @@ import static org.mockito.Mockito.when;
 class AnalysisOrchestratorImplTest {
     private final AerospikeAnalysisRunStore runStore = mock(AerospikeAnalysisRunStore.class);
     private final AnalysisDispatcher dispatcher = mock(AnalysisDispatcher.class);
+    private final AnalysisExecutionService executions = mock(AnalysisExecutionService.class);
+    private final PreparedSelection prepared = mock(PreparedSelection.class);
+    private final ExecutionOptions selection = new ExecutionOptions("copilot", "selected-model");
     @SuppressWarnings("unchecked")
     private final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine =
             mock(StateMachine.class);
     private final AtomicReference<AnalysisRun> stored = new AtomicReference<>();
     private final com.phonepe.arnold.core.events.ArnoldSignalPublisher signals =
             mock(com.phonepe.arnold.core.events.ArnoldSignalPublisher.class);
-    private final AnalysisOrchestratorImpl orchestrator = new AnalysisOrchestratorImpl(runStore, dispatcher,
+    private final AnalysisOrchestratorImpl orchestrator = new AnalysisOrchestratorImpl(runStore, dispatcher, executions,
             stateMachine, signals, mock(ProjectionQueue.class));
 
     @BeforeEach
     void setUp() {
         when(runStore.list()).thenReturn(List.of());
+        when(executions.prepareSelection("user-1", selection)).thenReturn(prepared);
         doAnswer(invocation -> {
             stored.set(invocation.getArgument(0));
             return null;
@@ -82,9 +91,7 @@ class AnalysisOrchestratorImplTest {
 
     @Test
     void executionSelectionSurvivesDispatchAndCompletion() {
-        final var selection = new com.phonepe.arnold.models.analysis.ExecutionOptions("copilot", "selected-model");
-        orchestrator.startAnalysis("gitlab:42:12", new ReviewEventPayload.InvokeAnalysis(List.of("improve"), "user-1",
-                null, List.of(), null, List.of(), "fingerprint", selection));
+        orchestrator.startAnalysis("gitlab:42:12", request());
         assertEquals(selection, stored.get().execution());
         orchestrator.recordPersonaCompletion("gitlab:42:12", new PersonaReviewResult(stored.get().id(), "improve",
                 PersonaReviewResult.Outcome.SUCCEEDED, null));
@@ -93,10 +100,9 @@ class AnalysisOrchestratorImplTest {
 
     @Test
     void testStartAnalysis_shouldPersistPipelineId_whenDispatchSucceeds() {
-        when(dispatcher.dispatch(anyString(), anyString(), anyString(), any(), any(), any(), any())).thenReturn(91L);
+        when(dispatcher.dispatch(anyString(), anyString(), anyString(), any(), any(), any(), any(), any())).thenReturn(91L);
 
-        orchestrator.startAnalysis("gitlab:42:12",
-                new ReviewEventPayload.InvokeAnalysis(List.of("improve"), "user-1"));
+        orchestrator.startAnalysis("gitlab:42:12", request());
 
         assertEquals(91L, stored.get().pipelineId());
         assertEquals("running", stored.get().status());
@@ -114,13 +120,13 @@ class AnalysisOrchestratorImplTest {
             return null;
         }).when(runStore).checkAndUpdate(any(AnalysisRun.class), any());
 
-        final var runId = orchestrator.startAnalysis("gitlab:42:12",
-                new ReviewEventPayload.InvokeAnalysis(List.of("improve"), "user-1"));
+        final var runId = orchestrator.startAnalysis("gitlab:42:12", request());
 
         assertNotEquals("stuck", runId);
         assertEquals("stuck", updates.get(0).id());
         assertEquals("failed", updates.get(0).status());
-        verify(dispatcher).dispatch(anyString(), anyString(), anyString(), any(), any(), any(), any());
+        verify(dispatcher).dispatch(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+                org.mockito.ArgumentMatchers.same(prepared));
     }
 
     @Test
@@ -168,14 +174,20 @@ class AnalysisOrchestratorImplTest {
 
     @Test
     void testStartAnalysis_shouldMarkRunFailed_whenDispatchFails() {
-        when(dispatcher.dispatch(anyString(), anyString(), anyString(), any(), any(), any(), any()))
+        when(dispatcher.dispatch(anyString(), anyString(), anyString(), any(), any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("failure"));
 
-        assertThrows(RuntimeException.class, () -> orchestrator.startAnalysis("gitlab:42:12",
+        final var error = assertThrows(ArnoldError.class, () -> orchestrator.startAnalysis("gitlab:42:12",
                 new ReviewEventPayload.InvokeAnalysis(List.of("improve"), "user-1")));
 
+        assertEquals(ArnoldErrorCode.ANALYSIS_DISPATCH_FAILED, error.getErrorCode());
         assertEquals("failed", stored.get().status());
         assertEquals("Could not start the Improve runner job", stored.get().failureDetail());
+    }
+
+    private ReviewEventPayload.InvokeAnalysis request() {
+        return new ReviewEventPayload.InvokeAnalysis(List.of("improve"), "user-1",
+                null, List.of(), null, List.of(), "fingerprint", selection);
     }
 
     @Test
@@ -246,5 +258,32 @@ class AnalysisOrchestratorImplTest {
         assertEquals(null, findings.get(1).personaId());
         assertEquals(null, findings.get(1).personaVersion());
         assertEquals(general, findings.get(2));
+    }
+
+    @Test
+    void testNotificationBodySummarizesRunOutcome() {
+        final var finding = new com.phonepe.arnold.models.analysis.AnalysisFindingResponse("f1", "sha", "a.java",
+                null, 1, "body", "posted", null, null, null);
+        final var failedFinding = new com.phonepe.arnold.models.analysis.AnalysisFindingResponse("f2", "sha",
+                "a.java", null, 2, "body", "failed", null, null, null);
+        final var run = new AnalysisRun("run", "gitlab:42:12", List.of("improve", "extra"), "user-1", "completed",
+                Map.of("improve", new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED, null,
+                                List.of(finding, finding, failedFinding)),
+                        "extra", new PersonaReviewResult("run", "extra", PersonaReviewResult.Outcome.FAILED,
+                                "Clio timed out")),
+                null, null, List.of(new com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot("security",
+                "Security", "", 1)), null, 0, 125_000);
+
+        assertEquals("gitlab:42:12\n2 comments posted · 1 comment failed to post\nPersonas: Security\nTook 2m 5s"
+                + "\nReason: Clio timed out", AnalysisOrchestratorImpl.notificationBody(run, 1));
+    }
+
+    @Test
+    void testNotificationBodyCallsOutCleanRun() {
+        final var run = new AnalysisRun("run", "gitlab:42:12", List.of("improve"), "user-1", "completed",
+                Map.of("improve", new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED,
+                        null)), 0, 0);
+
+        assertEquals("gitlab:42:12\nNo issues found", AnalysisOrchestratorImpl.notificationBody(run, 1));
     }
 }

@@ -16,11 +16,11 @@
 
 package com.phonepe.arnold.core.elastic;
 
+import com.phonepe.arnold.core.exception.ArnoldError;
+import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
-import com.phonepe.arnold.core.exception.ArnoldError;
-import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.columbus.Columbus;
 import com.phonepe.columbus.dao.id.ValueId;
 import com.phonepe.columbus.dao.index.Indices;
@@ -31,6 +31,7 @@ import com.phonepe.columbus.search.page.PageOffset;
 import com.phonepe.columbus.search.query.Query;
 import com.phonepe.columbus.search.sort.Sort;
 import com.phonepe.columbus.storage.StorageClient;
+import com.phonepe.columbus.storage.commands.entity.DeleteCommand;
 import com.phonepe.columbus.storage.commands.entity.UpsertCommand;
 import com.phonepe.columbus.storage.commands.search.SearchCommand;
 import com.phonepe.columbus.storage.models.result.SearchResult;
@@ -71,6 +72,14 @@ public class ESStorageManager {
                 .build();
         storageClient.execute(command);
         log.info("Saved document with id: {} in index with reference: {}", id, indexReference);
+    }
+
+    public void delete(String indexReference, String id) {
+        storageClient.execute(DeleteCommand.builder()
+                .index(Indices.reference(indexReference))
+                .id(ValueId.builder().value(id).build())
+                .build());
+        log.info("Deleted document with id: {} from index with reference: {}", id, indexReference);
     }
 
     public <T> SearchResult<T> search(String indexReference,

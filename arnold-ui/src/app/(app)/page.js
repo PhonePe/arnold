@@ -31,6 +31,7 @@ import { useAppData } from '@/components/layout/AppLayout';
 import { analysisEntry, reviewHref } from '@/lib/analysis-navigation.mjs';
 import { barHeight } from '@/lib/bar-height';
 import { changeReference, changeRequestNoun, repositorySyncChangeRequests } from '@/lib/setup-guide.mjs';
+import { latestUpdatedItems } from './queue/queue-inbox.mjs';
 
 function formatDuration(milliseconds) {
   if (!milliseconds) return '—';
@@ -199,7 +200,7 @@ export default function DashboardPage() {
             />
           ) : (
             <div className="flex flex-col gap-2.5">
-              {queue.items.slice(0, 5).map((item) => <QueueRow item={item} key={item.id} />)}
+              {latestUpdatedItems(queue.items).slice(0, 5).map((item) => <QueueRow item={item} key={item.id} />)}
             </div>
           )}
 

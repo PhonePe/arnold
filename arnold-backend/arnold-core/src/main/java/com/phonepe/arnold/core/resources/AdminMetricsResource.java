@@ -17,6 +17,7 @@
 package com.phonepe.arnold.core.resources;
 
 import com.phonepe.arnold.core.services.impl.ReviewFeedbackMetricsService;
+import com.phonepe.arnold.core.services.impl.ReviewFeedbackMetricsService.View;
 import com.phonepe.arnold.core.services.impl.TokenUsageMetricsService;
 import com.phonepe.arnold.models.ArnoldResponse;
 import com.phonepe.arnold.models.admin.ReviewFeedbackMetricsResponse;
@@ -27,6 +28,7 @@ import lombok.AllArgsConstructor;
 
 import javax.annotation.security.RolesAllowed;
 import javax.inject.Inject;
+import javax.ws.rs.DefaultValue;
 import javax.ws.rs.GET;
 import javax.ws.rs.Path;
 import javax.ws.rs.Produces;
@@ -63,7 +65,11 @@ public class AdminMetricsResource {
                                                                         @QueryParam("priority") final String priority,
                                                                         @QueryParam("commentType") final String commentType,
                                                                         @QueryParam("category") final String category,
-                                                                        @QueryParam("hasSuggestion") final Boolean hasSuggestion) {
+                                                                        @QueryParam("hasSuggestion") final Boolean hasSuggestion,
+                                                                        @QueryParam("usageRepositoryId") final String usageRepositoryId,
+                                                                        @QueryParam("usageStatus") final String usageStatus,
+                                                                        @DefaultValue("ALL") @QueryParam("view") final View view,
+                                                                        @DefaultValue("true") @QueryParam("includeUsageOptions") final boolean includeUsageOptions) {
         final var filters = new HashMap<String, Object>();
         filters.put("project", project);
         filters.put("model", model);
@@ -73,6 +79,8 @@ public class AdminMetricsResource {
         filters.put("commentType", commentType);
         filters.put("category", category);
         filters.put("hasSuggestion", hasSuggestion);
-        return ArnoldResponse.ok(service.metrics(from, to, filters));
+        filters.put("usageRepositoryId", usageRepositoryId);
+        filters.put("usageStatus", usageStatus);
+        return ArnoldResponse.ok(service.metrics(from, to, filters, view, includeUsageOptions));
     }
 }

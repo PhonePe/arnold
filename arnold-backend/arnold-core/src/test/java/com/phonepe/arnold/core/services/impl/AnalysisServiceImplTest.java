@@ -16,18 +16,28 @@
 
 package com.phonepe.arnold.core.services.impl;
 
+import com.phonepe.arnold.core.exception.ArnoldErrorCode;
 import com.phonepe.arnold.core.model.analysis.AnalysisRun;
 import com.phonepe.arnold.core.model.analysis.PersonaReviewResult;
 import com.phonepe.arnold.core.model.review.ReviewEvent;
 import com.phonepe.arnold.core.model.review.ReviewEventPayload;
 import com.phonepe.arnold.core.model.review.ReviewState;
 import com.phonepe.arnold.core.model.review.ReviewStateData;
+import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
 import com.phonepe.arnold.core.review.analysis.AnalysisOrchestrator;
+import com.phonepe.arnold.core.services.ChangeRequestService;
+import com.phonepe.arnold.core.statemachine.GuardRejectedException;
+import com.phonepe.arnold.core.statemachine.IllegalTransitionException;
+import com.phonepe.arnold.core.statemachine.StateInfo;
 import com.phonepe.arnold.core.statemachine.StateMachine;
+import com.phonepe.arnold.core.statemachine.TransitionEvent;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import com.phonepe.arnold.core.exception.ArnoldError;
 import com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot;
+import com.phonepe.arnold.models.analysis.AnalysisStatusResponse;
+import com.phonepe.arnold.models.analysis.AnalysisStatusResponse.Outcome;
 import com.phonepe.arnold.models.analysis.ReviewPersonaDefinition;
+import com.phonepe.arnold.models.analysis.StartAnalysisRequest;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -36,10 +46,15 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class AnalysisServiceImplTest {
+    private static final String CHANGE_ID = "github:42:12";
+    private final ChangeRequestService changes = mock(ChangeRequestService.class);
     @SuppressWarnings("unchecked")
     private final StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload> stateMachine =
             (StateMachine<ReviewState, ReviewEvent, ReviewStateData, ReviewEventPayload>) mock(StateMachine.class);
@@ -47,8 +62,119 @@ class AnalysisServiceImplTest {
     private AnalysisServiceImpl service(final AerospikeAnalysisRunStore runStore) {
         return new AnalysisServiceImpl(stateMachine, mock(AnalysisOrchestrator.class), runStore,
                 mock(com.phonepe.arnold.core.services.PersonaService.class),
-                mock(com.phonepe.arnold.core.services.RunnerDispatcher.class),
-                mock(com.phonepe.arnold.core.services.ChangeRequestService.class));
+                mock(com.phonepe.arnold.core.services.RunnerDispatcher.class), changes);
+    }
+
+    @Test
+    void statusShouldDistinguishUntrackedFromTrackedWithoutARun() {
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var service = service(store);
+        assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", null, Outcome.NONE), service.status(CHANGE_ID));
+
+        final var record = trackChange("open");
+        when(record.headSha()).thenReturn("synced-head");
+        assertEquals(new AnalysisStatusResponse(false, "UNKNOWN", "synced-head", Outcome.NONE),
+                service.status(CHANGE_ID));
+    }
+
+    @Test
+    void statusShouldReportOutcomeIndependentlyOfReviewState() {
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var record = trackChange("open");
+        when(record.headSha()).thenReturn("synced-head");
+        final var data = ReviewStateData.builder().analysisRunId("run").build();
+        final var service = service(store);
+
+        when(stateMachine.currentState(CHANGE_ID)).thenReturn(Optional.of(StateInfo.of(ReviewState.ANALYSING, data)));
+        assertEquals(Outcome.RUNNING, service.status(CHANGE_ID).outcome());
+
+        final var success = new PersonaReviewResult("run", "improve", PersonaReviewResult.Outcome.SUCCEEDED, null);
+        final var failure = new PersonaReviewResult("run", "other", PersonaReviewResult.Outcome.FAILED, null);
+        when(stateMachine.currentState(CHANGE_ID)).thenReturn(Optional.of(StateInfo.of(ReviewState.ANALYSED, data)));
+        when(store.list()).thenReturn(List.of(new AnalysisRun("run", CHANGE_ID, List.of("improve", "other"),
+                "owner", "completed", Map.of("improve", success, "other", failure), 1L, 2L)));
+        assertEquals(new AnalysisStatusResponse(true, "ANALYSED", "synced-head", Outcome.PARTIAL),
+                service.status(CHANGE_ID));
+
+        when(store.list()).thenReturn(List.of(new AnalysisRun("run", CHANGE_ID, List.of("improve"),
+                "owner", "completed", Map.of("improve", success), 1L, 2L)));
+        assertEquals(Outcome.SUCCEEDED, service.status(CHANGE_ID).outcome());
+
+        when(store.list()).thenReturn(List.of(
+                new AnalysisRun("retry", CHANGE_ID, List.of("improve"), "owner", "failed", Map.of(), 3L, 4L),
+                new AnalysisRun("run", CHANGE_ID, List.of("improve"), "owner", "completed", Map.of("improve", success), 1L, 2L)));
+        assertEquals(Outcome.FAILED, service.status(CHANGE_ID).outcome());
+        when(stateMachine.currentState(CHANGE_ID)).thenReturn(Optional.empty());
+        assertEquals(new AnalysisStatusResponse(true, "UNKNOWN", "synced-head", Outcome.FAILED), service.status(CHANGE_ID));
+    }
+
+    @Test
+    void startShouldRejectMissingAndNonOpenChangesBeforeDispatch() {
+        final var service = service(mock(AerospikeAnalysisRunStore.class));
+        final var request = request();
+        assertEquals(ArnoldErrorCode.NOT_FOUND_ERROR,
+                assertThrows(ArnoldError.class, () -> service.start(request, "owner")).getErrorCode());
+        for (final var state : List.of("closed", "merged")) {
+            trackChange(state);
+            final var error = assertThrows(ArnoldError.class, () -> service.start(request, "owner"));
+            assertEquals(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED, error.getErrorCode());
+            assertTrue(error.getParsedMessage().contains(state));
+        }
+        verifyNoInteractions(stateMachine);
+    }
+
+    @Test
+    void startShouldExposeActiveRunAndHandleAConcurrentClose() {
+        trackChange("open");
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var service = service(store);
+        when(stateMachine.fire(eq(CHANGE_ID), org.mockito.ArgumentMatchers.<TransitionEvent<ReviewEvent, ReviewEventPayload>>any()))
+                .thenThrow(new GuardRejectedException(CHANGE_ID, ReviewState.ANALYSING, ReviewEvent.INVOKE_ANALYSIS))
+                .thenThrow(new IllegalTransitionException(CHANGE_ID, ReviewState.CLOSED, ReviewEvent.INVOKE_ANALYSIS));
+        when(stateMachine.currentState(CHANGE_ID))
+                .thenReturn(Optional.of(StateInfo.of(ReviewState.ANALYSING,
+                        ReviewStateData.builder().analysisRunId("active-run").build())))
+                .thenReturn(Optional.of(StateInfo.of(ReviewState.CLOSED, ReviewStateData.initial())));
+
+        final var active = assertThrows(ArnoldError.class, () -> service.start(request(), "owner"));
+        assertEquals(ArnoldErrorCode.ANALYSIS_IN_PROGRESS, active.getErrorCode());
+        assertEquals("active-run", active.getDetails().get("runId"));
+        final var closed = assertThrows(ArnoldError.class, () -> service.start(request(), "owner"));
+        assertEquals(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED, closed.getErrorCode());
+        assertTrue(closed.getParsedMessage().contains("closed"));
+        verifyNoInteractions(store);
+    }
+
+    @Test
+    void testStart_shouldGiveGenericRejection_whenThereIsNoActiveRunOrKnownState() {
+        trackChange("open");
+        final var store = mock(AerospikeAnalysisRunStore.class);
+        final var service = service(store);
+        when(stateMachine.fire(eq(CHANGE_ID), org.mockito.ArgumentMatchers.<TransitionEvent<ReviewEvent, ReviewEventPayload>>any()))
+                .thenThrow(new GuardRejectedException(CHANGE_ID, ReviewState.ANALYSING, ReviewEvent.INVOKE_ANALYSIS))
+                .thenThrow(new IllegalTransitionException(CHANGE_ID, ReviewState.CREATED, ReviewEvent.INVOKE_ANALYSIS));
+        when(stateMachine.currentState(CHANGE_ID))
+                .thenReturn(Optional.of(StateInfo.of(ReviewState.ANALYSING, ReviewStateData.initial())))
+                .thenReturn(Optional.empty());
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            final var error = assertThrows(ArnoldError.class, () -> service.start(request(), "owner"));
+            assertEquals(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED, error.getErrorCode());
+            assertTrue(error.getParsedMessage().contains("cannot be started for this change request in its current state"));
+        }
+        verifyNoInteractions(store);
+    }
+
+    private ChangeRequestRecord trackChange(final String state) {
+        final var record = mock(ChangeRequestRecord.class);
+        when(record.state()).thenReturn(state);
+        when(record.isOpen()).thenReturn("open".equals(state));
+        when(changes.record(CHANGE_ID)).thenReturn(Optional.of(record));
+        return record;
+    }
+
+    private static StartAnalysisRequest request() {
+        return StartAnalysisRequest.builder().mergeRequestId(CHANGE_ID).personaIds(List.of("improve")).build();
     }
 
     @Test

@@ -24,13 +24,14 @@ public record GitLabSyncConfiguration(
         long watermarkOverlapMs
 ) {
     private static final long MINUTE_MS = 60_000L;
+    public static final long DEFAULT_HISTORY_WINDOW_MS = 90L * 24 * 60 * MINUTE_MS;
 
     public GitLabSyncConfiguration {
-        historyWindowMs = historyWindowMs > 0 ? historyWindowMs : 90L * 24 * 60 * MINUTE_MS;
+        historyWindowMs = historyWindowMs > 0 ? historyWindowMs : DEFAULT_HISTORY_WINDOW_MS;
         watermarkOverlapMs = watermarkOverlapMs > 0 ? watermarkOverlapMs : 5 * MINUTE_MS;
     }
 
     public GitLabSyncConfiguration(final String webhookSecret) {
-        this(webhookSecret, 90L * 24 * 60 * MINUTE_MS, 5 * MINUTE_MS);
+        this(webhookSecret, DEFAULT_HISTORY_WINDOW_MS, 5 * MINUTE_MS);
     }
 }

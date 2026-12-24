@@ -16,7 +16,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analysisEntry, analysisHref, pastRunsFor, reviewHref, reviewHrefFromChangeRequestId, runPersonaIds } from './analysis-navigation.mjs';
+import { analysisEntry, analysisHref, defaultHistoryInvoker, groupStartHistoryHref, historyRunHref, reviewHref, reviewHrefFromChangeRequestId, runPersonaIds } from './analysis-navigation.mjs';
 
 test('builds canonical review links', () => {
   assert.equal(reviewHref({ projectId: '42', iid: 7 }), '/review/GITLAB/42/7');
@@ -53,20 +53,23 @@ test('retry link preserves the harness and selected model', () => {
   assert.equal(params.get('model'), 'available-model');
 });
 
+test('new analysis redirects default to the signed-in user without changing ordinary deep links', () => {
+  assert.equal(historyRunHref('new/run', true), '/history?runId=new%2Frun&invoker=me');
+  assert.equal(historyRunHref('shared-run'), '/history?runId=shared-run');
+  assert.equal(defaultHistoryInvoker({ mineOnly: true, openedViaLink: true, userId: 'user-42' }), 'user-42');
+  assert.equal(defaultHistoryInvoker({ mineOnly: true, openedViaLink: true }), null);
+  assert.equal(defaultHistoryInvoker({ openedViaLink: true, userId: 'user-42' }), 'all');
+  assert.equal(defaultHistoryInvoker({ openedViaLink: false, userId: 'user-42' }), 'user-42');
+});
+
 test('extracts reusable persona ids without the improve baseline', () => {
   assert.deepEqual(runPersonaIds({ personaIds: ['improve'] }), []);
   assert.deepEqual(runPersonaIds({ personaIds: ['improve', 'security', 'a', 'b', 'c'] }), ['security', 'a', 'b']);
   assert.deepEqual(runPersonaIds({ reviewPersonas: [{ id: 'reliability', name: 'R', version: 1 }] }), ['reliability']);
 });
 
-test('finds earlier runs for the selected target', () => {
-  const singleRuns = [
-    { runId: 'old', changeRequestId: 'gitlab:42:7', createdAt: 1 },
-    { runId: 'new', changeRequestId: 'gitlab:42:7', createdAt: 3 },
-    { runId: 'other', changeRequestId: 'gitlab:42:8', createdAt: 2 },
-  ];
-  const groupRuns = [{ runId: 'g1', groupId: 'grp-1', createdAt: 5 }];
-  assert.deepEqual(pastRunsFor('single', { id: 'gitlab:42:7' }, singleRuns, groupRuns).map((run) => run.runId), ['new', 'old']);
-  assert.deepEqual(pastRunsFor('group', { id: 'grp-1' }, singleRuns, groupRuns).map((run) => run.runId), ['g1']);
-  assert.deepEqual(pastRunsFor('single', null, singleRuns, groupRuns), []);
+test('group start keeps a reused run visible to a second user', () => {
+  const run = { runId: 'shared-run', invokedBy: 'alice' };
+  assert.equal(groupStartHistoryHref(run, 'alice'), '/history?runId=shared-run&invoker=me');
+  assert.equal(groupStartHistoryHref(run, 'bob'), '/history?runId=shared-run');
 });

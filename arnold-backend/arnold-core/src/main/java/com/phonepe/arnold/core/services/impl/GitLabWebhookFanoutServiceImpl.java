@@ -59,11 +59,11 @@ public class GitLabWebhookFanoutServiceImpl implements GitLabWebhookFanoutServic
         existing.forEach(association -> previousByUser.put(association.userId(), association));
 
         final var rolesByUser = new HashMap<String, EnumSet<MergeRequestRole>>();
-        addRole(rolesByUser, current.authorId(), MergeRequestRole.AUTHOR);
+        addRole(rolesByUser, current.provider(), current.authorId(), MergeRequestRole.AUTHOR);
         current.assigneeIds().forEach(providerUserId ->
-                addRole(rolesByUser, providerUserId, MergeRequestRole.ASSIGNEE));
+                addRole(rolesByUser, current.provider(), providerUserId, MergeRequestRole.ASSIGNEE));
         current.reviewerIds().forEach(providerUserId ->
-                addRole(rolesByUser, providerUserId, MergeRequestRole.REVIEWER));
+                addRole(rolesByUser, current.provider(), providerUserId, MergeRequestRole.REVIEWER));
 
         final var affectedUsers = new HashSet<>(previousByUser.keySet());
         affectedUsers.addAll(rolesByUser.keySet());
@@ -94,12 +94,13 @@ public class GitLabWebhookFanoutServiceImpl implements GitLabWebhookFanoutServic
     }
 
     private void addRole(final Map<String, EnumSet<MergeRequestRole>> rolesByUser,
+                         final VersionControlProviderType provider,
                          final Long providerUserId,
                          final MergeRequestRole role) {
         if (providerUserId == null) {
             return;
         }
-        providerIdentityService.findUserId(VersionControlProviderType.GITLAB, Long.toString(providerUserId))
+        providerIdentityService.findUserId(provider, Long.toString(providerUserId))
                 .ifPresent(userId -> rolesByUser.computeIfAbsent(userId,
                         ignored -> EnumSet.noneOf(MergeRequestRole.class)).add(role));
     }

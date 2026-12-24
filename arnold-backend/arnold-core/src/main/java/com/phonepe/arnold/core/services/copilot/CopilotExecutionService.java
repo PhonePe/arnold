@@ -16,6 +16,7 @@
 
 package com.phonepe.arnold.core.services.copilot;
 import com.phonepe.arnold.core.services.AnalysisExecutionService;
+import com.phonepe.arnold.core.services.AnalysisExecutionService.PreparedSelection;
 import com.phonepe.arnold.models.analysis.ExecutionOptions;
 import com.phonepe.arnold.core.ArnoldCoreConfiguration;
 import com.phonepe.arnold.core.exception.ArnoldError;
@@ -71,17 +72,22 @@ public class CopilotExecutionService {
     }
 
     public Map<String, String> pipelineVariables(final Map<String, String> original) {
+        return pipelineVariables(original, null);
+    }
+
+    public Map<String, String> pipelineVariables(final Map<String, String> original, final PreparedSelection prepared) {
         final var variables = new HashMap<>(original);
         final var owner = variables.remove("ARNOLD_COPILOT_OWNER");
         final var enabled = config.getCopilotConfiguration().isJobTokenExchangeEnabled();
         final var workflow = variables.get("WORKFLOW");
-        final var target = resolveTarget(workflow, variables, owner, enabled);
+        final var target = resolveTarget(workflow, variables, owner);
         if (target == null) return variables;
         final var user = target.user();
         final var run = target.run();
         final var execution = target.execution();
         final var selection = target.selection();
-        if (selection != null && !applySelection(variables, user, selection, enabled)) return variables;
+        if (selection == null) catalog.validate(user, null);
+        else if (!applySelection(variables, user, selection, enabled, prepared)) return variables;
         if (!enabled) return variables;
         require(config.getCopilotConfiguration().isEnabled());
         require(user != null && !user.isBlank() && execution != null && !execution.isBlank());
@@ -100,8 +106,7 @@ public class CopilotExecutionService {
     private record Target(String user, String run, String execution, ExecutionOptions selection) {
     }
 
-    private Target resolveTarget(final String workflow, final Map<String, String> variables, final String owner,
-                                 final boolean enabled) {
+    private Target resolveTarget(final String workflow, final Map<String, String> variables, final String owner) {
         return switch (workflow == null ? "" : workflow) {
             case "improve" -> {
                 final var analysis = analyses.get(variables.get("ARNOLD_RUN_ID")).orElseThrow(CopilotExecutionService::denied);
@@ -113,7 +118,7 @@ public class CopilotExecutionService {
                 yield new Target(group.invokedBy(), group.id(), variables.get("EXECUTION_ID"),
                         group.context() == null ? null : group.context().execution());
             }
-            case "smart_diff" -> enabled ? smartDiffTarget(variables, owner) : null;
+            case "smart_diff" -> smartDiffTarget(variables, owner);
             default -> null;
         };
     }
@@ -133,13 +138,12 @@ public class CopilotExecutionService {
     }
 
     private boolean applySelection(final Map<String, String> variables, final String user,
-                                   final ExecutionOptions selection, final boolean enabled) {
-        final var option = catalog.validated(user, selection);
-        require(selection.harness() != null && SUPPORTED_HARNESS_SET.contains(selection.harness()));
+                                   final ExecutionOptions selection, final boolean enabled, final PreparedSelection prepared) {
+        require(SUPPORTED_HARNESS_SET.contains(selection.harness()));
         require(selection.isModelCompatible());
         final var isCopilot = COPILOT.equals(selection.harness());
-        var model = selection.model();
-        if (model == null && isCopilot) model = AnalysisExecutionService.defaultModel(option);
+        final var model = prepared == null ? catalog.resolveModel(user, selection)
+                : catalog.recheckSelection(user, selection, prepared);
         require(model == null || model.matches("[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}"));
         variables.put("CLIO_HARNESS", selection.harness());
         variables.put("CLIO_DISABLE_FALLBACK", "true");

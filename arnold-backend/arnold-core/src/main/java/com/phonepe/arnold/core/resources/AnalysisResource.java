@@ -17,10 +17,14 @@
 package com.phonepe.arnold.core.resources;
 
 import com.phonepe.arnold.core.auth.AuthenticatedUser;
+import com.phonepe.arnold.core.auth.Roles;
 import com.phonepe.arnold.core.common.Constants;
+import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
+import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
 import com.phonepe.arnold.core.services.AnalysisService;
 import com.phonepe.arnold.models.ArnoldResponse;
 import com.phonepe.arnold.models.analysis.AnalysisResponse;
+import com.phonepe.arnold.models.analysis.AnalysisStatusResponse;
 import com.phonepe.arnold.models.analysis.StartAnalysisRequest;
 import com.phonepe.arnold.core.auth.ArnoldPrincipal;
 import io.dropwizard.auth.Auth;
@@ -33,8 +37,10 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.AllArgsConstructor;
 
 import javax.annotation.security.PermitAll;
+import javax.annotation.security.RolesAllowed;
 import javax.inject.Inject;
 import javax.validation.Valid;
+import javax.validation.constraints.Positive;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.DefaultValue;
 import javax.ws.rs.GET;
@@ -79,5 +85,17 @@ public class AnalysisResource {
     @Operation(description = "Get an analysis run")
     public ArnoldResponse<AnalysisResponse> get(@PathParam("runId") final String runId) {
         return ArnoldResponse.ok(analysisService.get(runId));
+    }
+
+    @GET
+    @Path("/{projectId}/{iid}/status")
+    @RolesAllowed(Roles.RUNNER_EXECUTE)
+    @Operation(description = "Get the latest analysis outcome and last synced change request head SHA")
+    public ArnoldResponse<AnalysisStatusResponse> status(
+            @QueryParam("provider") @DefaultValue("GITLAB") final String provider,
+            @Positive @PathParam("projectId") final long projectId,
+            @Positive @PathParam("iid") final long iid) {
+        return ArnoldResponse.ok(analysisService.status(ChangeRequestRecord.key(
+                VersionControlProviderType.parse(provider), Long.toString(projectId), iid)));
     }
 }

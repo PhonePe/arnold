@@ -17,6 +17,8 @@
 package com.phonepe.arnold.core.storage.aerospike;
 
 import com.aerospike.client.IAerospikeClient;
+import com.aerospike.client.policy.ScanPolicy;
+import com.aerospike.client.query.PartitionFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.livetheoogway.crudstore.aerospike.AerospikeStore;
 import com.livetheoogway.crudstore.aerospike.DefaultErrorHandler;
@@ -26,6 +28,7 @@ import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import java.util.function.Consumer;
 
 @Singleton
 public class AerospikeChangeRequestStore extends AerospikeStore<ChangeRequestRecord> {
@@ -35,5 +38,14 @@ public class AerospikeChangeRequestStore extends AerospikeStore<ChangeRequestRec
                                        final @AerospikeSets.ChangeRequest NamespaceSet namespaceSet,
                                        final ObjectMapper mapper) {
         super(client, namespaceSet, mapper, ChangeRequestRecord.class, new DefaultErrorHandler<>());
+    }
+
+    public void scanPartitions(final int first, final int count, final Consumer<ChangeRequestRecord> consumer) {
+        final var policy = new ScanPolicy(client.getScanPolicyDefault());
+        policy.concurrentNodes = false;
+        policy.maxRecords = 0; // A checkpoint covers the whole range, never a partial page.
+        client.scanPartitions(policy, PartitionFilter.range(first, count), namespaceSet.namespace(), namespaceSet.set(),
+                (key, record) -> consumer.accept(extractItemFromRecord(key.toString(), record).orElseThrow()),
+                storeSetting.dataBin());
     }
 }

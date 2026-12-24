@@ -15,7 +15,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { queueSections, queueMatches, blockerLabel, relativeAge, reviewLabel, priorityMembers, priorityMatches, recentMergedMembers, movePriorityMember, inboxSections } from './queue-inbox.mjs';
+import { queueSections, queueMatches, blockerLabel, relativeAge, reviewLabel, priorityMembers, priorityMatches, recentMergedMembers, movePriorityMember, inboxSections, latestUpdatedItems } from './queue-inbox.mjs';
 const member = { roles: ['reviewer'], reviewState: 'ANALYSED', blocked: false, mergeRequest: { id: 'mr-42', state: 'opened', title: 'Fix retry', changeNumber: 42, repositoryPath: 'payments/api', labels: ['bug'], reviewerNames: ['Ana'], hasConflicts: false, blockingDiscussionsResolved: true } };
 const item = { targetType: 'MERGE_REQUEST', mergeRequest: member };
 assert.deepEqual(queueSections(item), ['Needs your review']);
@@ -204,3 +204,9 @@ const watchedReady = { targetType: 'MERGE_REQUEST', role: 'watcher', mergeReques
 assert.deepEqual(inboxSections([watchedReady], []).filter((section) => section.items.length)
   .map((section) => section.name), ['All open', 'Needs your review', 'Ready to merge', 'Watching']);
 console.log('All inbox sections preserve overlapping membership, filtering, sorting, and deduplication');
+
+const stamped = (id, providerUpdatedAt) => ({ mergeRequest: { id, providerUpdatedAt } });
+const older = { id: 'older', targetType: 'MERGE_REQUEST', mergeRequest: stamped('older', 10) };
+const newer = { id: 'newer', targetType: 'MERGE_REQUEST', mergeRequest: stamped('newer', 30) };
+const recentGroup = { id: 'group', targetType: 'GROUP', group: { members: [stamped('g1', 5), stamped('g2', 20)] } };
+assert.deepEqual(latestUpdatedItems([older, recentGroup, newer]).map((entry) => entry.id), ['newer', 'group', 'older']);

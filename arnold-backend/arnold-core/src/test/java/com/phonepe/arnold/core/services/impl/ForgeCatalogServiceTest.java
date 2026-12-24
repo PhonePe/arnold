@@ -1,0 +1,110 @@
+/*
+ * Copyright (c) 2026 Original Author(s), PhonePe Limited
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.phonepe.arnold.core.services.impl;
+
+import com.livetheoogway.crudstore.core.Versioned;
+import com.phonepe.arnold.core.exception.ArnoldError;
+import com.phonepe.arnold.core.exception.ArnoldErrorCode;
+import com.phonepe.arnold.core.model.vcs.*;
+import com.phonepe.arnold.core.storage.aerospike.AerospikeForgeGroupStore;
+import com.phonepe.arnold.core.storage.aerospike.AerospikeForgeProjectStore;
+import org.junit.jupiter.api.Test;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Optional;
+
+import static com.phonepe.arnold.core.model.vcs.VersionControlProviderType.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ForgeCatalogServiceTest {
+    private final AerospikeForgeProjectStore projects = mock(AerospikeForgeProjectStore.class);
+    private final AerospikeForgeGroupStore groups = mock(AerospikeForgeGroupStore.class);
+    private final ForgeProjectResolver resolver = mock(ForgeProjectResolver.class);
+    private final ForgeCatalogService service = new ForgeCatalogService(projects, groups, () -> resolver);
+    private final LinkedHashMap<String, ForgeProject> saved = new LinkedHashMap<>();
+
+    ForgeCatalogServiceTest() {
+        when(projects.list()).thenAnswer(call -> List.copyOf(saved.values()));
+        when(projects.getWithVersion(anyString())).thenAnswer(call ->
+                Optional.ofNullable(saved.get(call.getArgument(0))).map(p -> Versioned.of(p, 1L)));
+        doAnswer(call -> save(call.getArgument(0))).when(projects).create(any());
+        doAnswer(call -> save(call.getArgument(0))).when(projects).checkAndUpdate(any(), anyLong());
+    }
+
+    private Void save(ForgeProject p) {
+        saved.put(p.id(), p);
+        return null;
+    }
+
+    @Test
+    void testObserve_shouldCoalesceByTargetAndPreserveResolvedPath_whenHistoryIsReplayed() {
+        service.observe(change(GITLAB, 1));
+        service.observe(change(GITLAB, 2));
+        service.observe(change(GITHUB, 1));
+        assertEquals(2, saved.size());
+        verifyNoInteractions(resolver);
+        final var owner = new ForgeGroup("gitlab:gitlab_group:8", GITLAB, "GITLAB_GROUP", "8",
+                "new", "new", null);
+        when(resolver.resolve(GITLAB, "17", "old/project", null)).thenReturn(
+                new CatalogDetails("new/project", true, owner.id(), List.of(owner), List.of(), true));
+        when(resolver.resolve(GITHUB, "17", "old/project", null)).thenThrow(
+                ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
+        service.enrichPending();
+        service.observe(change(GITLAB, 1));
+        service.enrichPending();
+        verify(groups).create(owner);
+        verify(resolver, times(1)).resolve(GITLAB, "17", "old/project", null);
+        assertEquals("new/project", saved.get("gitlab:17").path());
+        assertEquals(owner.id(), saved.get("gitlab:17").ownerKey());
+        assertEquals(ForgeProject.Status.INACCESSIBLE, saved.get("github:17").status());
+    }
+
+    @Test
+    void testObserve_shouldRetryInaccessibleProject_whenConnectedUserProvidesAccess() {
+        service.observe(change(GITLAB, 1));
+        when(resolver.resolve(GITLAB, "17", "old/project", null)).thenThrow(
+                ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
+        service.enrichPending();
+        service.observe(change(GITLAB, 1), "connected-user");
+        when(resolver.resolve(GITLAB, "17", "old/project", "connected-user")).thenReturn(
+                new CatalogDetails("person/repo", false, null, List.of(), List.of(), true));
+        service.enrichPending();
+        assertEquals(ForgeProject.Status.RESOLVED, saved.get("gitlab:17").status());
+        assertNull(saved.get("gitlab:17").ownerKey());
+    }
+
+    @Test
+    void testResolved_shouldKeepPreviouslySeenTeams_whenRefreshHasLimitedVisibility() {
+        final var seed = ForgeProject.observed(change(GITHUB, 1), null);
+        final var known = seed.resolved(new CatalogDetails("org/repo", false, "org", List.of(),
+                List.of("one", "two"), true), 1);
+        final var partial = known.resolved(new CatalogDetails("org/repo", false, "org", List.of(),
+                List.of("two", "three"), false), 2);
+        assertEquals(List.of("one", "two", "three"), partial.teamKeys());
+        assertFalse(partial.teamsComplete());
+        assertTrue(partial.resolved(new CatalogDetails("person/repo", false, null, List.of(),
+                List.of(), true), 3).teamKeys().isEmpty());
+    }
+
+    private static ChangeRequestRecord change(VersionControlProviderType provider, int number) {
+        return new ChangeRequestRecord(ChangeRequestRecord.key(provider, "17", number), provider, "17", "77",
+                number, "old/project", "title", "", "", "branch", "main", "sha", "merged", "", false, 1L,
+                List.of(), List.of(), List.of(), number, 100);
+    }
+}

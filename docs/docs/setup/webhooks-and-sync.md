@@ -31,7 +31,12 @@ controls**.
 
 ## User sync
 
-Per-user sync uses each user's own forge connection, so it sees exactly what they can see. Settings:
+Connecting or reconnecting GitHub starts a one-time import using the user's GitHub App token. Arnold searches
+for authored, assigned, review-requested and previously reviewed PRs. Each search reads up to 100 open PRs and
+100 recently updated closed or merged PRs, newest first. Only target repositories covered by the App installation
+are imported. Signing into Arnold alone does not start the import.
+
+GitLab's recurring per-user sync uses the user's own forge connection. Both imports use `historyWindowMs`:
 
 ```yaml title="local.yml"
 serviceCoreConfiguration:
@@ -49,6 +54,18 @@ serviceCoreConfiguration:
 
 Users can trigger their own sync from the notification menu (**Sync GitLab now**). The footer status bar shows the
 sync state for each forge.
+
+## Project and group discovery
+
+An imported MR or PR identifies its target project by forge and numeric repository ID. Changes against the same
+project share one catalog record. A background worker looks up the current GitLab namespace and ancestors, or
+the GitHub owning organization and visible repository teams. A personal project has no owning group. If access
+is missing, the project remains in the catalog with incomplete metadata. Catalog records do not grant access.
+
+After **all backend replicas** have been upgraded, set `ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED=true` to include
+projects referenced by previously stored changes, including closed and merged ones. The backfill scans Arnold's
+Aerospike change-request set, checkpoints its progress, and does not replay review workflows. It does not import
+unrelated projects, expand group membership, or require users to reconnect. There is no catalog API.
 
 ## Webhooks
 

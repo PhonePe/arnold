@@ -16,6 +16,7 @@
 
 package com.phonepe.arnold.core.provider.gitlab;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -195,12 +196,22 @@ public class GitLabClientImpl implements GitLabClient {
 
     @Override
     public boolean isProjectArchived(final long projectId, final String accessToken) {
-        final var project = execute(apiRequest(PROJECTS_PATH + projectId, accessToken).get().build(),
-                com.fasterxml.jackson.databind.JsonNode.class);
+        final var project = project(projectId, accessToken);
         if (!project.path("archived").isBoolean()) {
             throw clientFailure("GitLab returned a project without archived status");
         }
         return project.get("archived").booleanValue();
+    }
+
+    @Override
+    public JsonNode project(final long projectId, final String accessToken) {
+        return execute(apiRequest(PROJECTS_PATH + projectId, accessToken).get().build(), JsonNode.class);
+    }
+
+    @Override
+    public JsonNode group(final long groupId, final String accessToken) {
+        return execute(apiRequest("/groups/" + groupId + "?with_projects=false", accessToken).get().build(),
+                JsonNode.class);
     }
 
     @Override
@@ -672,7 +683,8 @@ public class GitLabClientImpl implements GitLabClient {
 
     private ChangeRequestRecord toRecord(final MergeRequest mergeRequest, final String projectPath,
                                          final long syncedAt) {
-        final var repositoryId = Long.toString(mergeRequest.projectId());
+        final var repositoryId = Long.toString(mergeRequest.targetProjectId() == null
+                ? mergeRequest.projectId() : mergeRequest.targetProjectId());
         return new ChangeRequestRecord(ChangeRequestRecord.key(VersionControlProviderType.GITLAB,
                 repositoryId, mergeRequest.iid()), VersionControlProviderType.GITLAB, repositoryId,
                 Long.toString(mergeRequest.id()), mergeRequest.iid(), projectPath, mergeRequest.title(),
@@ -914,7 +926,8 @@ public class GitLabClientImpl implements GitLabClient {
                                 @JsonProperty("has_conflicts") boolean hasConflicts,
                                 @JsonProperty("blocking_discussions_resolved") Boolean blockingDiscussionsResolved,
                                 @JsonProperty("head_pipeline") PipelineResponse headPipeline,
-                                @JsonProperty("updated_at") String updatedAt) {
+                                @JsonProperty("updated_at") String updatedAt,
+                                @JsonProperty("target_project_id") Long targetProjectId) {
     }
 
     private record MergeRequestPage(List<MergeRequest> items, String nextPage) {

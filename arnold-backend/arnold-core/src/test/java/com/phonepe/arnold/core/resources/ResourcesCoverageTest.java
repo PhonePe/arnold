@@ -28,6 +28,7 @@ import com.phonepe.arnold.core.services.copilot.CopilotConnectionService;
 import com.phonepe.arnold.core.services.copilot.CopilotExecutionService;
 import com.phonepe.arnold.core.services.impl.PersonaMetricsService;
 import com.phonepe.arnold.core.services.impl.ReviewFeedbackMetricsService;
+import com.phonepe.arnold.core.services.impl.ReviewFeedbackMetricsService.View;
 import com.phonepe.arnold.core.services.impl.TokenUsageMetricsService;
 import com.phonepe.arnold.models.analysis.GroupAnalysisResponse;
 import com.phonepe.arnold.models.comment.ApplySuggestionRequest;
@@ -197,15 +198,16 @@ class ResourcesCoverageTest {
         final var tokenResponse = mock(TokenUsageMetricsResponse.class);
         final var feedbackResponse = mock(ReviewFeedbackMetricsResponse.class);
         when(tokens.metrics(1L, 2L)).thenReturn(tokenResponse);
-        when(feedback.metrics(any(), any(), anyMap())).thenReturn(feedbackResponse);
+        when(feedback.metrics(any(), any(), anyMap(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(feedbackResponse);
         final var resource = new AdminMetricsResource(feedback, tokens);
 
         assertSame(tokenResponse, resource.tokenUsage(user, 1L, 2L).getResponse());
-        assertSame(feedbackResponse, resource.reviewFeedback(user, 1L, 2L, "p", "m", "persona", "applied", "high", "bug", "cat", true)
-                .getResponse());
+        assertSame(feedbackResponse, resource.reviewFeedback(user, 1L, 2L, "p", "m", "persona", "applied", "high",
+                "bug", "cat", true, "42", "completed", View.USAGE, false).getResponse());
         verify(feedback).metrics(1L, 2L, Map.of("project", "p", "model", "m", "personaId", "persona",
                 "status", "applied", "priority", "high", "commentType", "bug", "category", "cat",
-                "hasSuggestion", true));
+                "hasSuggestion", true, "usageRepositoryId", "42", "usageStatus", "completed"), View.USAGE, false);
     }
 
     @Test
@@ -293,12 +295,12 @@ class ResourcesCoverageTest {
         final var run = mock(GroupAnalysisResponse.class);
         final var runs = List.<GroupAnalysisResponse>of();
         when(service.list("g", 5L, 10)).thenReturn(runs);
-        when(service.get("r")).thenReturn(run);
+        when(service.get("r", false)).thenReturn(run);
         when(service.retry(USER_ID, "r")).thenReturn(run);
         final var resource = new GroupAnalysisResource(service);
 
         assertSame(runs, resource.list("g", 5L, 10).getResponse());
-        assertSame(run, resource.get("r").getResponse());
+        assertSame(run, resource.get("r", false).getResponse());
         assertSame(run, resource.retry(user, "r").getResponse());
         assertSame(run, resource.retryPublication(user, "r").getResponse());
     }

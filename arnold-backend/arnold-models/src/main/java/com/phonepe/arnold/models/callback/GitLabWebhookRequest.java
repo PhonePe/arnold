@@ -85,7 +85,9 @@ public record GitLabWebhookRequest(
             @JsonProperty("closed_at") String closedAt,
             String status,
             Boolean resolvable,
-            @JsonProperty("individual_note") Boolean individualNote
+            @JsonProperty("individual_note") Boolean individualNote,
+            @JsonProperty("target_project_id") Long targetProjectId,
+            Project target
     ) {
     }
 

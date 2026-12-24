@@ -183,7 +183,7 @@ class GroupAnalysisServiceTest {
         final var group = new com.phonepe.arnold.core.model.mergequeue.MergeRequestGroup("group", "owner", "Feature",
                 List.of("gitlab:1:1", "gitlab:2:1"), 1, 1);
         when(groups.get("group")).thenReturn(Optional.of(group));
-        when(personas.resolveForAnalysis(eq("owner"), any())).thenReturn(List.of(
+        when(personas.resolveForAnalysis(anyString(), any())).thenReturn(List.of(
                 new com.phonepe.arnold.core.model.persona.ReviewPersonaSnapshot(
                         "security", "Security", "Review security risks", 2)));
         when(locks.acquireOrRenew(anyString(), anyString(), anyLong())).thenReturn(new LeaderElectionService.Leadership(true, "worker", Long.MAX_VALUE));
@@ -198,6 +198,9 @@ class GroupAnalysisServiceTest {
             final var stored = mock(com.phonepe.arnold.core.model.vcs.ChangeRequestRecord.class);
             when(stored.provider()).thenReturn(com.phonepe.arnold.core.model.vcs.VersionControlProviderType.GITLAB);
             when(stored.webUrl()).thenReturn(url);
+            when(stored.headSha()).thenReturn("head-" + projectId);
+            when(stored.targetBranch()).thenReturn("main");
+            when(stored.isOpen()).thenReturn(true);
             when(changes.record(id)).thenReturn(Optional.of(stored));
             final var mr = mock(com.phonepe.arnold.models.mergerequest.MergeRequestResponse.class);
             when(mr.id()).thenReturn(id);
@@ -224,6 +227,12 @@ class GroupAnalysisServiceTest {
                 && first.executionId().equals(variables.get("EXECUTION_ID"))));
 
         when(store.get(first.runId())).thenAnswer(call -> Optional.of(saved.get()));
+        clearInvocations(changes);
+        assertFalse(service.get(first.runId(), false).stale());
+        verify(changes, never()).resolve(any(), anyString(), anyString());
+        verify(changes, never()).listDiffVersions(any(), anyLong(), anyLong(), anyString());
+        assertFalse(service.get(first.runId()).stale());
+        verify(changes, times(2)).listDiffVersions(eq(VersionControlProviderType.GITLAB), anyLong(), anyLong(), eq("owner"));
         final var reviewed = new GroupAnalysisResponse.MemberReview("head-1", List.of());
         service.update(first.runId(), new GroupAnalysisResponse.Update(first.executionId(), "worker", 1, "failed",
                 Map.of("gitlab:1:1", "reviewed", "gitlab:2:1", "failed"), List.of(), "Member failed",
@@ -253,6 +262,7 @@ class GroupAnalysisServiceTest {
                 .thenReturn(new LeaderElectionService.Leadership(true, "worker", Long.MAX_VALUE));
         clearInvocations(locks, store);
         final var retry = service.retry("owner", first.runId());
+        assertEquals("owner", retry.invokedBy());
         final var retryOrder = inOrder(locks, store, pipelines);
         retryOrder.verify(locks).acquireOrRenew(eq("group-analysis:group"), anyString(), eq(120_000L));
         retryOrder.verify(store).list();

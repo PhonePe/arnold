@@ -24,17 +24,23 @@ import com.phonepe.arnold.core.model.review.ReviewEvent;
 import com.phonepe.arnold.core.model.review.ReviewEventPayload;
 import com.phonepe.arnold.core.model.review.ReviewState;
 import com.phonepe.arnold.core.model.review.ReviewStateData;
+import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
+import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
 import com.phonepe.arnold.core.review.analysis.AnalysisOrchestrator;
 import com.phonepe.arnold.core.services.AnalysisService;
 import com.phonepe.arnold.core.services.ChangeRequestService;
 import com.phonepe.arnold.core.services.PersonaService;
 import com.phonepe.arnold.core.services.RunnerDispatcher;
+import com.phonepe.arnold.core.statemachine.GuardRejectedException;
+import com.phonepe.arnold.core.statemachine.IllegalTransitionException;
 import com.phonepe.arnold.core.statemachine.StateInfo;
 import com.phonepe.arnold.core.statemachine.StateMachine;
 import com.phonepe.arnold.core.statemachine.TransitionEvent;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import com.phonepe.arnold.models.analysis.AnalysisResponse;
 import com.phonepe.arnold.models.analysis.AnalysisPersonaResponse;
+import com.phonepe.arnold.models.analysis.AnalysisStatusResponse;
+import com.phonepe.arnold.models.analysis.AnalysisStatusResponse.Outcome;
 import com.phonepe.arnold.models.analysis.PersonaCompletionRequest;
 import com.phonepe.arnold.models.analysis.ReviewPersonaDefinition;
 import com.phonepe.arnold.models.analysis.StartAnalysisRequest;
@@ -44,6 +50,8 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 @Singleton
@@ -77,20 +85,68 @@ public class AnalysisServiceImpl implements AnalysisService {
         if (!IMPROVE_PERSONAS.equals(request.getPersonaIds())) {
             throw ArnoldError.raise(ArnoldErrorCode.WRONG_INPUT_ERROR).build();
         }
+        final var changeRequestId = request.getMergeRequestId();
+        final var record = changeRequests.record(changeRequestId)
+                .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
+        if (!record.isOpen()) {
+            throw analysisNotAllowed(record.state());
+        }
         final var reviewPersonas = personaService.resolveForAnalysis(userId, request.getReviewPersonaIds());
         final var fingerprint = Integer.toHexString(Objects.hash(request.getPersonaIds(), reviewPersonas,
                 request.getRfcUrl(), request.getJiraTickets(), request.getReviewContext(), request.getExecution()));
-        stateMachine.initialize(request.getMergeRequestId(), StateInfo.of(ReviewState.CREATED, ReviewStateData.initial()));
-        final var state = stateMachine.fire(request.getMergeRequestId(), TransitionEvent.of(ReviewEvent.INVOKE_ANALYSIS,
-                new ReviewEventPayload.InvokeAnalysis(request.getPersonaIds(), userId, request.getRfcUrl(),
-                        request.getJiraTickets() == null ? List.of() : request.getJiraTickets(),
-                        request.getReviewContext(), reviewPersonas, fingerprint, request.getExecution())));
+        stateMachine.initialize(changeRequestId, StateInfo.of(ReviewState.CREATED, ReviewStateData.initial()));
+        final StateInfo<ReviewState, ReviewStateData> state;
+        try {
+            state = stateMachine.fire(changeRequestId, TransitionEvent.of(ReviewEvent.INVOKE_ANALYSIS,
+                    new ReviewEventPayload.InvokeAnalysis(request.getPersonaIds(), userId, request.getRfcUrl(),
+                            request.getJiraTickets() == null ? List.of() : request.getJiraTickets(),
+                            request.getReviewContext(), reviewPersonas, fingerprint, request.getExecution())));
+        } catch (GuardRejectedException rejected) {
+            final var currentState = stateMachine.currentState(changeRequestId);
+            final var runId = currentState
+                    .filter(current -> current.state() == ReviewState.ANALYSING)
+                    .map(StateInfo::data).map(ReviewStateData::analysisRunId);
+            throw runId.map(id -> ArnoldError.raise(ArnoldErrorCode.ANALYSIS_IN_PROGRESS)
+                    .details(Map.of("runId", id)).build()).orElseGet(() ->
+                    analysisNotAllowed(currentState.map(StateInfo::state).map(Enum::name).orElse(null)));
+        } catch (IllegalTransitionException rejected) {
+            throw analysisNotAllowed(stateMachine.currentState(changeRequestId)
+                    .map(StateInfo::state).map(ReviewState::name).orElse(null));
+        }
         return response(run(state.data().analysisRunId()), state.state());
+    }
+
+    private static ArnoldError analysisNotAllowed(final String state) {
+        final var reason = switch (state == null ? "" : state.toLowerCase(Locale.ROOT)) {
+            case "merged" -> "This change request is already merged. Analysis can only be started on open change requests.";
+            case "closed" -> "This change request is closed. Reopen it to start an analysis.";
+            default -> "An analysis cannot be started for this change request in its current state.";
+        };
+        return ArnoldError.raise(ArnoldErrorCode.ANALYSIS_NOT_ALLOWED).context(Map.of("reason", reason)).build();
     }
 
     @Override
     public AnalysisResponse get(final String runId) {
         return responseForRun(run(runId));
+    }
+
+    @Override
+    public AnalysisStatusResponse status(final String changeRequestId) {
+        final var record = changeRequests.record(changeRequestId);
+        if (record.isEmpty()) {
+            return new AnalysisStatusResponse(false, "UNKNOWN", null, Outcome.NONE);
+        }
+        final var state = stateMachine.currentState(changeRequestId);
+        final var data = state.map(StateInfo::data);
+        final var runId = data.map(ReviewStateData::analysisRunId);
+        // A rejected dispatch records a failed attempt without advancing the review state.
+        final var latest = runStore.list().stream().filter(run -> changeRequestId.equals(run.mergeRequestId()))
+                .max(Comparator.comparingLong(AnalysisRun::createdAt).thenComparingLong(AnalysisRun::updatedAt));
+        final var outcome = latest.map(run -> Outcome.valueOf(Objects.requireNonNullElse(outcome(run), "RUNNING")))
+                .orElseGet(() -> runId.map(id -> data.map(ReviewStateData::analysisOutcome)
+                        .map(value -> Outcome.valueOf(value.name())).orElse(Outcome.RUNNING)).orElse(Outcome.NONE));
+        return new AnalysisStatusResponse(latest.isPresent() || runId.isPresent(),
+                state.map(StateInfo::state).map(Enum::name).orElse("UNKNOWN"), record.get().headSha(), outcome);
     }
 
     @Override
@@ -141,19 +197,22 @@ public class AnalysisServiceImpl implements AnalysisService {
                 .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
     }
 
-    private String outcome(final AnalysisRun run, final long successes) {
-        if ("failed".equals(run.status()) || !run.results().isEmpty() && successes == 0) {
+    private static String outcome(final AnalysisRun run) {
+        if ("failed".equals(run.status())) {
             return "FAILED";
         }
         if ("completed".equals(run.status())) {
+            final var successes = run.results().values().stream().filter(PersonaReviewResult::succeeded).count();
+            if (!run.results().isEmpty() && successes == 0) {
+                return "FAILED";
+            }
             return successes == run.personaIds().size() ? "SUCCEEDED" : "PARTIAL";
         }
         return null;
     }
 
     private AnalysisResponse response(final AnalysisRun run, final ReviewState state) {
-        final var successes = run.results().values().stream().filter(PersonaReviewResult::succeeded).count();
-        final var outcome = outcome(run, successes);
+        final var outcome = outcome(run);
         final var detail = run.failureDetail() != null ? run.failureDetail() : run.results().values().stream()
                 .map(PersonaReviewResult::detail).filter(Objects::nonNull).findFirst().orElse(null);
         final var record = changeRequests.record(run.mergeRequestId()).orElse(null);

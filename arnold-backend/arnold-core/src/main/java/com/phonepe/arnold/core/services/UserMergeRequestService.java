@@ -32,7 +32,13 @@ public interface UserMergeRequestService {
 
     List<UserChangeRequest> associationsForMergeRequest(String mergeRequestId);
 
-    UserChangeRequest upsert(String userId, ChangeRequestRecord mergeRequest, Set<MergeRequestRole> roles, long seenAt);
+    default UserChangeRequest upsert(String userId, ChangeRequestRecord mergeRequest, Set<MergeRequestRole> roles,
+                                     long seenAt) {
+        return upsert(userId, mergeRequest, roles, seenAt, false);
+    }
+
+    UserChangeRequest upsert(String userId, ChangeRequestRecord mergeRequest, Set<MergeRequestRole> roles, long seenAt,
+                             boolean submittedReview);
 
     UserChangeRequest deactivate(UserChangeRequest association, ChangeRequestRecord mergeRequest, long seenAt);
 

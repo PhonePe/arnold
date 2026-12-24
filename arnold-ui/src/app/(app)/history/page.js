@@ -26,18 +26,20 @@ import { Input } from '@/components/ui/Input';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { Overline } from '@/components/ui/Overline';
 import { UnavailableState } from '@/components/ui/UnavailableState';
-import { fetchAnalyses, fetchGroupAnalyses, fetchUsers } from '@/lib/api';
+import { fetchAnalyses, fetchAnalysis, fetchGroupAnalyses, fetchGroupAnalysis, fetchHistoryRun, fetchUsers } from '@/lib/api';
 import { AnalysisFindings } from '@/components/composite/AnalysisFindings';
 import { AnalysisRunDetail } from '@/components/composite/AnalysisRunDetail';
 import { GroupAnalysisDetail } from '@/components/composite/GroupAnalysisDetail';
 import { parseChangeRequestId } from '@/lib/contracts';
-import { analysisHref, reviewHrefFromChangeRequestId } from '@/lib/analysis-navigation.mjs';
+import { analysisHref, defaultHistoryInvoker, historyRunHref, reviewHrefFromChangeRequestId } from '@/lib/analysis-navigation.mjs';
+import { advanceHistoryPage, detailRetryDelay, historyPageCursor, historyPageCursors, loadRunPages, mergeRunHistory, recentPageGap, sameRecentPage } from '@/lib/run-history.mjs';
+import { useUser } from '@/components/layout/AppLayout';
 
 const terminalStatuses = new Set(['completed', 'failed', 'partial', 'stale']);
 
 function presentation(run) {
+  if (run.stale || run.runStatus === 'stale') return { label: 'Stale', variant: 'warning', border: 'border-l-tertiary', progress: 'tertiary' };
   if (run.runStatus === 'partial') return { label: 'Partial', variant: 'warning', border: 'border-l-tertiary', progress: 'tertiary' };
-  if (run.runStatus === 'stale') return { label: 'Stale', variant: 'warning', border: 'border-l-tertiary', progress: 'tertiary' };
   if (run.runStatus === 'failed' || run.analysisOutcome === 'FAILED') {
     return { label: 'Failed', variant: 'error', border: 'border-l-bad', progress: 'error' };
   }
@@ -62,16 +64,17 @@ function runSearchText(run) {
   return `${run.runId} ${run.groupId ? run.groupName : `${run.title || ''} ${mergeRequestLabel(run)} ${run.changeRequestId}`} ${run.invokedBy || ''} ${run.pipelineId || ''}`.toLowerCase();
 }
 
-const PAGE_SIZE = 50;
-// ponytail: hard cap per endpoint for the merged list; raise or add server-side search when hit.
-const MAX_PAGES = 10;
+const RUN_SOURCES = [fetchAnalyses, fetchGroupAnalyses];
+const SOURCE_LABELS = ['single MR', 'MR group'];
+const RECENT_REFRESH_MS = 15_000;
+const MAX_RECENT_REFRESH_MS = 120_000;
+const DETAIL_REFRESH_MS = 4_000;
+const MAX_DETAIL_REFRESH_MS = 60_000;
+const MAX_AUTO_PAGES = 3;
+const LIST_MERGE = { preferCurrentOnTie: true };
 
-async function fetchRunPage({ before } = {}) {
-  const [singleRuns, groupRuns] = await Promise.all([
-    fetchAnalyses({ before, limit: PAGE_SIZE }),
-    fetchGroupAnalyses({ before, limit: PAGE_SIZE }),
-  ]);
-  return [...singleRuns, ...groupRuns].sort((a, b) => b.createdAt - a.createdAt);
+function matchesInvoker(run, invokerId) {
+  return invokerId === 'all' || (invokerId !== null && run.invokedBy === invokerId);
 }
 
 function HistoryContent() {
@@ -79,13 +82,29 @@ function HistoryContent() {
   const searchParams = useSearchParams();
   const selectedRunId = searchParams.get('runId');
   const selectedChangeRequestId = searchParams.get('changeRequestId');
+  const mineOnly = searchParams.get('invoker') === 'me';
   const [runs, setRuns] = useState(null);
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState(null);
+  const [pages, setPages] = useState(() => RUN_SOURCES.map(() => ({ before: null, loading: true, autoPages: 0 })));
+  const historyRequest = useRef(null);
+  const snapshots = useRef([]);
+  const loadingHistory = pages.some((page) => page.loading);
+  const hasMore = pages.some((page) => !page.error && !page.loading && historyPageCursor(page) !== false);
+  const failedSources = SOURCE_LABELS.filter((_, index) => pages[index].error);
+  const [linkError, setLinkError] = useState(null);
+  const [detailError, setDetailError] = useState(null);
+  const [verifiedGroup, setVerifiedGroup] = useState(null);
+  const linkedGroupDetail = useRef(null);
+  const linkedTarget = selectedRunId || selectedChangeRequestId;
+  const hasLinkedRun = (runs || []).some((run) => selectedRunId
+    ? run.runId === selectedRunId
+    : selectedChangeRequestId && run.changeRequestId === selectedChangeRequestId);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
-  const [invokerId, setInvokerId] = useState('all');
+  const currentUser = useUser();
+  const [selectedInvokerId, setInvokerId] = useState(null);
+  // Ordinary deep links may belong to anyone; the start flow explicitly requests the personal filter.
+  const [openedViaLink] = useState(() => Boolean(selectedRunId || selectedChangeRequestId));
+  const invokerId = selectedInvokerId ?? defaultHistoryInvoker({ mineOnly, openedViaLink, userId: currentUser?.id });
   const [users, setUsers] = useState(null);
   const [invokerOpen, setInvokerOpen] = useState(false);
   const [invokerQuery, setInvokerQuery] = useState('');
@@ -116,68 +135,198 @@ function HistoryContent() {
   const matchingUsers = useMemo(() => (users || []).filter((user) => !normalizedInvokerQuery
     || `${user.displayName} ${user.email} ${user.username}`.toLowerCase().includes(normalizedInvokerQuery)), [users, normalizedInvokerQuery]);
 
+  const loadPages = useCallback((cursors, signal) => {
+    return loadRunPages(RUN_SOURCES, cursors, {
+      signal,
+      onPage: (index, { runs: incoming, before, error }) => {
+        if (incoming) {
+          if (cursors[index] === null) snapshots.current[index] = incoming;
+          setRuns((current) => mergeRunHistory(current, incoming, LIST_MERGE));
+        }
+        setPages((current) => current.map((page, source) => source === index
+          ? advanceHistoryPage(page, { before, error, runs: incoming }) : page));
+      },
+    });
+  }, [setRuns, setPages]);
+
   useEffect(() => {
     const controller = new AbortController();
+    historyRequest.current = controller;
+    const firstPages = RUN_SOURCES.map(() => null);
+    let delay = RECENT_REFRESH_MS;
     let timer;
-    (async () => {
-      try {
-        const merged = [];
-        var before = null;
-        for (let page = 0; page < MAX_PAGES; page++) {
-          const batch = await fetchRunPage(before === null ? {} : { before });
-          merged.push(...batch);
-          if (batch.length < 2 * PAGE_SIZE) break;
-          before = Math.min(...batch.map((run) => run.createdAt));
+    function schedule() {
+      if (controller.signal.aborted) return;
+      timer = window.setTimeout(async () => {
+        if (!document.hidden) {
+          let changed = false;
+          await loadRunPages(RUN_SOURCES, firstPages, {
+            signal: controller.signal,
+            onPage: (index, { runs: incoming, before }) => {
+              if (!incoming) return;
+              const previous = snapshots.current[index];
+              snapshots.current[index] = incoming;
+              if (!sameRecentPage(previous, incoming)) {
+                changed = true;
+                setRuns((current) => mergeRunHistory(current, incoming, LIST_MERGE));
+              }
+              const gap = recentPageGap(previous, before);
+              setPages((current) => {
+                const page = current[index];
+                const recovered = page.before === null && page.error;
+                if (!gap && !recovered) return current;
+                return current.map((entry, source) => source !== index ? entry : {
+                  ...page,
+                  ...(recovered ? { before, error: null } : null),
+                  ...(gap ? { gaps: [...(page.gaps || []), gap] } : null),
+                });
+              });
+            },
+          });
+          delay = changed ? RECENT_REFRESH_MS : Math.min(delay * 2, MAX_RECENT_REFRESH_MS);
         }
-        if (controller.signal.aborted) return;
-        setRuns(merged);
-        setHasMore(merged.length >= 2 * PAGE_SIZE * MAX_PAGES || merged.length > 0 && merged.length % (2 * PAGE_SIZE) === 0);
-        setError(null);
-        if (merged.some((run) => !terminalStatuses.has(run.runStatus))) {
-          timer = window.setTimeout(() => setRefreshToken((value) => value + 1), 4000);
-        }
-      } catch (nextError) {
-        if (!controller.signal.aborted) setError(nextError);
-      }
-    })();
+        schedule();
+      }, delay);
+    }
+    loadPages(firstPages, controller.signal).then(schedule);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [refreshToken]);
+  }, [loadPages]);
 
-  async function loadMore() {
-    if (!runs?.length || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const before = Math.min(...runs.map((run) => run.createdAt));
-      const batch = await fetchRunPage({ before });
-      setRuns((current) => [...current, ...batch]);
-      setHasMore(batch.length >= 2 * PAGE_SIZE);
-    } catch {
-      setHasMore(false);
-    } finally {
-      setLoadingMore(false);
-    }
-  }
+  useEffect(() => {
+    if (!linkedTarget || hasLinkedRun) return undefined;
+    const controller = new AbortController();
+    fetchHistoryRun({ runId: selectedRunId, changeRequestId: selectedChangeRequestId }, { signal: controller.signal })
+      .then((run) => {
+        if (controller.signal.aborted) return;
+        if (run) {
+          if (run.groupId) {
+            linkedGroupDetail.current = run;
+            setVerifiedGroup(run);
+          }
+          setRuns((current) => mergeRunHistory(current, [run]));
+        } else setLinkError({ target: linkedTarget, error: { message: 'No analysis runs found for this change request.' } });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setLinkError({ target: linkedTarget, error });
+      });
+    return () => controller.abort();
+  }, [linkedTarget, hasLinkedRun, selectedRunId, selectedChangeRequestId, refreshToken]);
+
+  const loadMore = useCallback((retry = false, auto = false) => {
+    const cursors = historyPageCursors(pages, { retry, autoLimit: auto ? MAX_AUTO_PAGES : Infinity });
+    if (cursors.every((before) => before === false)) return;
+    setPages((current) => current.map((page, index) => cursors[index] === false ? page : {
+      ...page, error: null, loading: true, loadingGap: Boolean(pages[index].gaps?.length), autoPages: page.autoPages + Number(auto),
+    }));
+    loadPages(cursors, historyRequest.current.signal);
+  }, [loadPages, pages]);
 
   const filteredRuns = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     return (runs || []).filter((run) => {
       const runStatus = presentation(run).label.toLowerCase();
       return (status === 'all' || runStatus === status)
-        && (invokerId === 'all' || run.invokedBy === invokerId)
+        && matchesInvoker(run, invokerId)
         && (!normalizedQuery || `${runSearchText(run)} ${invokerName(run)}`.toLowerCase().includes(normalizedQuery));
     });
   }, [query, runs, status, invokerId, invokerName]);
-  const selectedRun = filteredRuns.find((run) => run.runId === selectedRunId)
+  const autoEligible = pages.some((page) => !page.error && page.autoPages < MAX_AUTO_PAGES && historyPageCursor(page) !== false);
+  const autoReady = historyPageCursors(pages, { autoLimit: MAX_AUTO_PAGES }).some((before) => before !== false);
+  const autoLoading = !openedViaLink && selectedInvokerId === null && Boolean(currentUser?.id)
+    && !query.trim() && status === 'all' && !filteredRuns.length && autoEligible;
+  useEffect(() => {
+    if (!autoLoading || !autoReady) return undefined;
+    const timer = window.setTimeout(() => loadMore(false, true), 0);
+    return () => window.clearTimeout(timer);
+  }, [autoLoading, autoReady, loadMore]);
+
+  const resolvingLink = linkedTarget && !hasLinkedRun;
+  const selectedRun = resolvingLink ? null : filteredRuns.find((run) => run.runId === selectedRunId)
     || filteredRuns.find((run) => run.changeRequestId === selectedChangeRequestId)
-    || filteredRuns[0]
-    || null;
+    || filteredRuns[0];
+  const selectedIsGroup = Boolean(selectedRun?.groupId);
+  const selectedExecutionId = selectedIsGroup ? selectedRun.executionId : null;
+  const matchingVerification = selectedIsGroup && verifiedGroup?.runId === selectedRun.runId
+    && verifiedGroup.executionId === selectedExecutionId ? verifiedGroup : null;
+  const selectedGroupDetail = matchingVerification
+    ? { ...(matchingVerification.updatedAt > selectedRun.updatedAt ? matchingVerification : selectedRun),
+        stale: selectedRun.stale || matchingVerification.stale,
+        detail: matchingVerification.updatedAt >= selectedRun.updatedAt ? matchingVerification.detail : selectedRun.detail }
+    : selectedRun;
+  const detailRunId = selectedRun && (selectedIsGroup || !terminalStatuses.has(selectedRun.runStatus)) ? selectedRun.runId : null;
+  const currentLinkError = resolvingLink && linkError?.target === linkedTarget ? linkError.error : null;
+  const currentDetailError = detailError?.runId === detailRunId ? detailError?.error : null;
   const activeFilterCount = (status !== 'all' ? 1 : 0) + (invokerId !== 'all' ? 1 : 0);
 
+  useEffect(() => {
+    if (!detailRunId) return undefined;
+    const controller = new AbortController();
+    let verify = selectedIsGroup;
+    let delay = DETAIL_REFRESH_MS;
+    let timer;
+    const schedule = () => { timer = window.setTimeout(refresh, delay); };
+    async function refresh() {
+      if (!document.hidden) {
+        try {
+          const options = { signal: controller.signal };
+          if (selectedIsGroup) {
+            if (!verify) {
+              const summary = await fetchGroupAnalysis(detailRunId, { ...options, verifyRevisions: false });
+              if (controller.signal.aborted) return;
+              setRuns((current) => mergeRunHistory(current, [summary], LIST_MERGE));
+              if (summary.executionId !== selectedExecutionId) return;
+              verify = terminalStatuses.has(summary.runStatus);
+            }
+            if (verify) {
+              const run = await fetchGroupAnalysis(detailRunId, options);
+              if (controller.signal.aborted) return;
+              setVerifiedGroup(run);
+              verify = false;
+              if (terminalStatuses.has(run.runStatus)) {
+                setDetailError(null);
+                return;
+              }
+            }
+          } else {
+            const run = await fetchAnalysis(detailRunId, options);
+            if (controller.signal.aborted) return;
+            setRuns((current) => mergeRunHistory(current, [run]));
+            if (terminalStatuses.has(run.runStatus)) return;
+          }
+          delay = DETAIL_REFRESH_MS;
+          setDetailError(null);
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          setDetailError({ runId: detailRunId, error });
+          delay = detailRetryDelay(error?.status, delay, MAX_DETAIL_REFRESH_MS);
+          if (delay === null) return;
+        }
+      }
+      schedule();
+    }
+    const linkedDetail = linkedGroupDetail.current;
+    if (selectedIsGroup && linkedDetail?.runId === detailRunId && linkedDetail.executionId === selectedExecutionId) {
+      linkedGroupDetail.current = null;
+      verify = false;
+      if (!terminalStatuses.has(linkedDetail.runStatus)) schedule();
+    } else if (selectedIsGroup) void refresh();
+    else schedule();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [detailRunId, selectedIsGroup, selectedExecutionId]);
+
   function selectRun(runId) {
-    router.replace(`/history?runId=${encodeURIComponent(runId)}`, { scroll: false });
+    router.replace(historyRunHref(runId, mineOnly), { scroll: false });
+  }
+
+  function retryLink() {
+    setLinkError(null);
+    setRefreshToken((value) => value + 1);
   }
 
   return (
@@ -191,13 +340,26 @@ function HistoryContent() {
         <Button onClick={() => router.push('/analyze')}><Play className="h-4 w-4" aria-hidden="true" />Run analysis</Button>
       </div>
 
-      {!runs && !error ? <LoadingState label="Loading analysis history" /> : null}
-      {error ? <ErrorState title="Could not load analysis history" error={error} onRetry={() => setRefreshToken((value) => value + 1)} /> : null}
-      {runs?.length === 0 ? <UnavailableState title="No analysis runs yet" description="Run Improve on a synchronized merge request to create the first record." /> : null}
+      {!runs?.length && !currentLinkError && (loadingHistory || resolvingLink) ? <LoadingState label={resolvingLink ? 'Loading linked analysis' : 'Loading analysis history'} /> : null}
+      {failedSources.length ? (
+        <ErrorState
+          className="mb-4 shrink-0"
+          title={!runs?.length && failedSources.length === RUN_SOURCES.length ? 'Could not load analysis history' : 'Some analysis runs could not be loaded'}
+          error={{ message: `Unavailable: ${failedSources.join(' and ')} history.` }}
+          onRetry={() => loadMore(true)}
+        />
+      ) : null}
+      {currentLinkError && !runs?.length ? <ErrorState title="Could not open linked analysis" error={currentLinkError} onRetry={retryLink} /> : null}
+      {runs?.length === 0 && !resolvingLink && !loadingHistory && !failedSources.length ? <UnavailableState title="No analysis runs yet" description="Run Clio Improve on a synchronized change request to create the first record." /> : null}
 
       {runs?.length ? (
         <div className="grid min-h-0 flex-1 items-stretch gap-5 self-start lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.75fr)] lg:self-stretch">
-          {selectedRun?.groupId ? <GroupAnalysisDetail run={selectedRun} onRefresh={() => setRefreshToken((value) => value + 1)} /> : selectedRun ? <RunDetail run={selectedRun} onRunAgain={() => router.push(analysisHref(
+          {resolvingLink ? (
+            currentLinkError ? <ErrorState title="Could not open linked analysis" error={currentLinkError} onRetry={retryLink} /> : <LoadingState label="Loading linked analysis" />
+          ) : null}
+          {selectedIsGroup ? <GroupAnalysisDetail key={selectedRun.runId} run={selectedGroupDetail}
+            detailError={currentDetailError}
+            onRefresh={(run) => setRuns((current) => mergeRunHistory(current, [run]))} /> : selectedRun ? <RunDetail run={selectedRun} detailError={currentDetailError} onRunAgain={() => router.push(analysisHref(
             selectedRun.changeRequestId,
             selectedRun.reviewPersonas.map((persona) => persona.id),
             selectedRun.execution,
@@ -256,12 +418,14 @@ function HistoryContent() {
                   </button>
                 );
               })}
-              {filteredRuns.length === 0 ? <p className="p-8 text-center text-sm text-muted">No runs match these filters.</p> : null}
+              {autoLoading ? <LoadingState label="Looking for your analysis runs" /> : filteredRuns.length === 0 ? <p className="p-8 text-center text-sm text-muted">{invokerId === null
+                ? 'Your account is not available yet. Choose All users to see every run.'
+                : hasMore ? 'No loaded runs match these filters. Load more to check older runs.' : 'No runs match these filters.'}</p> : null}
             </div>
-            {hasMore ? (
+            {hasMore || loadingHistory ? (
               <div className="shrink-0 border-t border-border p-3">
-                <Button className="w-full" variant="secondary" disabled={loadingMore} onClick={loadMore}>
-                  {loadingMore ? 'Loading…' : 'Load more'}
+                <Button className="w-full" variant="secondary" disabled={!hasMore} onClick={() => loadMore()}>
+                  {hasMore ? 'Load more' : 'Loading…'}
                 </Button>
               </div>
             ) : null}
@@ -272,7 +436,7 @@ function HistoryContent() {
   );
 }
 
-function RunDetail({ run, onOpenReview, onRunAgain }) {
+function RunDetail({ run, detailError, onOpenReview, onRunAgain }) {
   const state = presentation(run);
   const complete = terminalStatuses.has(run.runStatus);
   const publishedFindings = run.findings.filter((finding) => finding.publicationStatus === 'posted').length;
@@ -307,6 +471,7 @@ function RunDetail({ run, onOpenReview, onRunAgain }) {
     >
       {run.outcomeDetail ? <p className={`mt-4 border border-border bg-surface-2 p-3 text-sm leading-5 ${state.variant === 'error' ? 'text-bad' : 'text-muted'}`}>{run.outcomeDetail}</p> : null}
       <AnalysisFindings findings={run.findings} personas={run.reviewPersonas} contextForFinding={() => mergeRequestLabel(run)} />
+      {detailError ? <ErrorState className="mt-4" title="Could not update analysis" error={detailError} /> : null}
     </AnalysisRunDetail>
   );
 }

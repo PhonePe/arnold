@@ -266,9 +266,6 @@ function mapFeedbackOrigin(origin) {
   const score = value.score || {};
   return {
     total: requiredNumber(value.total || 0),
-    accepted: requiredNumber(value.accepted || 0),
-    actionable: requiredNumber(value.actionable || 0),
-    acceptanceRate: nullableNumber(value.acceptanceRate),
     score: {
       count: requiredNumber(score.count || 0),
       average: nullableNumber(score.average),
@@ -286,8 +283,7 @@ function mapFeedbackOrigin(origin) {
     weekly: (Array.isArray(value.weekly) ? value.weekly : []).map((week) => ({
       weekStart: requiredString(week.weekStart),
       total: requiredNumber(week.total || 0),
-      accepted: requiredNumber(week.accepted || 0),
-      acceptanceRate: nullableNumber(week.acceptanceRate),
+      acceptance: countMap(week.acceptance),
     })),
   };
 }
@@ -348,12 +344,6 @@ function mapEngagementMetrics(engagement) {
     focusAreasUseful: requiredNumber(value.focusAreasUseful || 0),
     focusAreasNotUseful: requiredNumber(value.focusAreasNotUseful || 0),
     focusUsefulRate: nullableNumber(value.focusUsefulRate),
-    areas: (Array.isArray(value.areas) ? value.areas : []).map((area) => ({
-      area: requiredString(area.area),
-      useful: requiredNumber(area.useful || 0),
-      notUseful: requiredNumber(area.notUseful || 0),
-      usefulRate: nullableNumber(area.usefulRate),
-    })),
     weekly: (Array.isArray(value.weekly) ? value.weekly : []).map((week) => ({
       weekStart: requiredString(week.weekStart),
       useful: requiredNumber(week.useful || 0),
@@ -364,11 +354,17 @@ function mapEngagementMetrics(engagement) {
 
 export function mapReviewFeedbackMetricsResponse(response) {
   if (!response || typeof response !== 'object') invalid();
+  const arnold = mapFeedbackOrigin(response.arnold);
+  const workflow = mapFeedbackOrigin(response.workflow);
+  const legacyFacets = {
+    project: 'project', model: 'model', personaId: 'persona', status: 'acceptance',
+    priority: 'priority', commentType: 'commentType', category: 'category',
+  };
   return {
     from: requiredNumber(response.from),
     to: requiredNumber(response.to),
-    arnold: mapFeedbackOrigin(response.arnold),
-    workflow: mapFeedbackOrigin(response.workflow),
+    arnold,
+    workflow,
     authorship: mapCommentAuthorship(response.authorship),
     personaSplit: {
       persona: mapFeedbackOrigin(response.personaSplit?.persona),
@@ -378,6 +374,14 @@ export function mapReviewFeedbackMetricsResponse(response) {
     groupRuns: mapGroupRunMetrics(response.groupRuns),
     smartDiffs: mapSmartDiffMetrics(response.smartDiffs),
     engagement: mapEngagementMetrics(response.engagement),
+    filterOptions: response.filterOptions == null ? {
+      ...Object.fromEntries(Object.entries(legacyFacets).map(([key, facet]) => [
+        key, [...new Set([...Object.keys(arnold[facet]), ...Object.keys(workflow[facet])])],
+      ])),
+      hasSuggestion: ['true', 'false'],
+    } : Object.fromEntries(Object.entries(response.filterOptions).map(([key, values]) => [key, stringArray(values)])),
+    usageProjectPaths: Object.fromEntries(Object.entries(response.usageProjectPaths || {})
+      .map(([id, path]) => [id, nullableString(path)])),
   };
 }
 

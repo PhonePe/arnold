@@ -57,6 +57,9 @@ public class SmartDiffResultRequest {
     @PositiveOrZero
     Integer assessedCommentCount;
     @Valid
+    @Size(max = 1000)
+    List<@NotNull @Valid SmartDiffCommentAssessment> commentAssessments;
+    @Valid
     TokenUsage usage;
 
     @JsonIgnore

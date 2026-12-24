@@ -13,6 +13,12 @@
 - The current sync leader (backend instance) and its lease.
 - Repository sync status, with a manual trigger.
 
+### Execution models
+
+Approve which Copilot and OpenCode models users can select for analysis and Smart Diff, or disable a harness
+while keeping its approvals. New models are not enabled automatically. Copilot users must also connect their own
+account and have access to the approved model. OpenCode uses the deployment's configured model catalog.
+
 ### Review metrics
 
 Needs [Elasticsearch](../setup/storage.md#elasticsearch-optional). Measures whether AI findings are useful:
@@ -23,8 +29,8 @@ Needs [Elasticsearch](../setup/storage.md#elasticsearch-optional). Measures whet
 - **suggestion usage**: how often suggested changes are applied;
 - AI vs human comments; persona vs general findings; weekly trends.
 
-Filter by project, persona, model, category, priority, comment type and outcome. Each chart lists the Elasticsearch
-fields it uses, so you can rebuild it in Kibana.
+**Effectiveness** filters feedback by project, persona, model, category and outcome. **Usage** filters analysis runs
+and Smart Diff by project and run status. Each chart lists the Elasticsearch fields it uses.
 
 ### Token usage
 

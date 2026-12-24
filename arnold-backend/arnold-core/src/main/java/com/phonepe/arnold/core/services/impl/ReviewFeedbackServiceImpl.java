@@ -31,7 +31,9 @@ import com.phonepe.arnold.core.common.ArnoldCommentMarker;
 import com.phonepe.arnold.core.elastic.ESStorageManager;
 import com.phonepe.arnold.core.guice.bindings.BindingNames;
 import com.phonepe.arnold.core.services.ScmMetadataService;
+import com.phonepe.arnold.core.model.persona.PersonaAttribution;
 import com.phonepe.arnold.core.services.ReviewFeedbackService;
+import com.phonepe.arnold.core.storage.aerospike.AerospikeAnalysisRunStore;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument;
 import com.phonepe.arnold.models.es.ReviewFeedbackDocument.ReviewFeedbackDocumentBuilder;
 import com.phonepe.arnold.models.request.FeedbackQueryRequest;
@@ -49,6 +51,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -69,6 +72,7 @@ public class ReviewFeedbackServiceImpl implements ReviewFeedbackService {
     private final ESStorageManager esStorageManager;
     @Named(BindingNames.ASYNC_TASK_EXECUTOR)
     private final ExecutorService asyncTaskExecutor;
+    private final AerospikeAnalysisRunStore analysisRuns;
 
     @Override
     public int ingestFeedback(final ReviewFeedbackRequest request) {
@@ -79,11 +83,13 @@ public class ReviewFeedbackServiceImpl implements ReviewFeedbackService {
         final var project = fetchProject(metadata);
         final var mrAuthor = fetchMrAuthor(metadata);
         final long nowMs = System.currentTimeMillis();
+        final Map<String, String> selectedModels = new ConcurrentHashMap<>();
 
         final List<CompletableFuture<Boolean>> futures = request.getComments().stream()
                 .map(comment -> CompletableFuture
                         .supplyAsync(() -> fetchNote(metadata, comment), asyncTaskExecutor)
-                        .thenApply(note -> buildDocument(comment, metadata, project, mrAuthor, note, nowMs))
+                        .thenApply(note -> buildDocument(comment, metadata, project, mrAuthor, note, nowMs,
+                                selectedModels))
                         .thenApplyAsync(this::saveDocument, asyncTaskExecutor)
                         .exceptionally(ex -> {
                             log.error("Unexpected failure processing comment noteId={}", comment.getNoteId(), ex);
@@ -139,12 +145,14 @@ public class ReviewFeedbackServiceImpl implements ReviewFeedbackService {
                                                  final Optional<Project> project,
                                                  final Optional<User> mrAuthor,
                                                  final Optional<Note> note,
-                                                 final long nowMs) {
+                                                 final long nowMs,
+                                                 final Map<String, String> selectedModels) {
         return applyMetadata(ReviewFeedbackDocument.builder(), metadata)
                 .then(b -> applyProjectEnrichment(b, metadata, project, mrAuthor))
                 .then(b -> applyNoteDetails(b, comment, note))
                 .then(b -> applyCommentAssessment(b, comment))
                 .then(b -> applyPersonaMarker(b, comment, metadata, note))
+                .then(b -> applySelectedModel(b, comment, metadata, note, selectedModels))
                 .ingestedAt(nowMs)
                 .origin(origin(metadata, note))
                 .build();
@@ -164,6 +172,34 @@ public class ReviewFeedbackServiceImpl implements ReviewFeedbackService {
                 b.analysisRunId(persona.runId());
             }
         });
+    }
+
+    /**
+     * Older Clio builds stamped a fixed model on Arnold-run comments; the run's own selection is what actually ran.
+     */
+    private void applySelectedModel(final ReviewFeedbackDocumentBuilder b, final ReviewComment comment,
+                                    final ReviewMetadata metadata, final Optional<Note> note,
+                                    final Map<String, String> selectedModels) {
+        if (!"copilot".equals(comment.getSourceHarness())) {
+            return;
+        }
+        final var runId = Optional.ofNullable(metadata.getAnalysisRunId())
+                .filter(id -> !id.isBlank())
+                .or(() -> note.map(Note::getBody).flatMap(ArnoldCommentMarker::persona)
+                        .map(PersonaAttribution::runId));
+        if (runId.isEmpty()) {
+            return;
+        }
+        try {
+            // "" marks a run with no copilot selection, so it is looked up once per request.
+            final var model = selectedModels.computeIfAbsent(runId.get(),
+                    id -> analysisRuns.selectedCopilotModel(id).orElse(""));
+            if (!model.isEmpty()) {
+                b.sourceModel(model);
+            }
+        } catch (RuntimeException failure) {
+            log.warn("Could not read run {}; keeping reported sourceModel", runId.get(), failure);
+        }
     }
 
     private String origin(final ReviewMetadata metadata, final Optional<Note> note) {

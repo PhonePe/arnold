@@ -16,6 +16,9 @@
 
 package com.phonepe.arnold.models.admin;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.phonepe.arnold.models.admin.ExecutionModelPolicy.ProviderUpdate;
 import com.phonepe.arnold.models.analysis.TokenUsage;
 import org.junit.jupiter.api.Test;
 
@@ -27,21 +30,57 @@ import static org.junit.jupiter.api.Assertions.*;
 class AdminModelsCoverageTest {
 
     @Test
+    void executionModelUpdatePreservesOmittedExplicitNullAndSelectedDefaultsOnTheWire() throws Exception {
+        final var mapper = new ObjectMapper();
+        final var enabled = List.of("sol");
+        final var payload = "{\"disabled\":false,\"enabledModels\":[\"sol\"]%s}";
+
+        assertEquals(mapper.readTree(payload.formatted("")),
+                mapper.valueToTree(new ProviderUpdate(false, enabled)));
+        assertEquals(mapper.readTree(payload.formatted(",\"defaultModelId\":null")),
+                mapper.valueToTree(new ProviderUpdate(false, enabled, null)));
+        assertEquals(mapper.readTree(payload.formatted(",\"defaultModelId\":\"sol\"")),
+                mapper.valueToTree(new ProviderUpdate(false, enabled, "sol")));
+
+        final var omitted = mapper.readValue(payload.formatted(""), ProviderUpdate.class);
+        final var cleared = mapper.readValue(payload.formatted(",\"defaultModelId\":null"), ProviderUpdate.class);
+        final var selected = mapper.readValue(payload.formatted(",\"defaultModelId\":\"sol\""), ProviderUpdate.class);
+        assertFalse(omitted.hasDefaultModelId());
+        assertTrue(cleared.hasDefaultModelId());
+        assertNull(cleared.defaultModelId());
+        assertTrue(selected.hasDefaultModelId());
+        assertEquals("sol", selected.defaultModelId());
+        assertThrows(JsonMappingException.class,
+                () -> mapper.readValue(payload.formatted(",\"defaultModelId\":42"), ProviderUpdate.class));
+    }
+
+    @Test
+    void executionModelPolicyReadsLegacySettingsWithoutApprovingAdditionalModels() throws Exception {
+        final var policy = new ObjectMapper().readValue("""
+                {"copilot":{"disabled":true,"enabledModels":null,"disabledModels":["opus"],"customOrder":true}}
+                """, ExecutionModelPolicy.class);
+
+        assertTrue(policy.copilot().disabled());
+        assertTrue(policy.copilot().enabledModels().isEmpty());
+        assertNull(policy.copilot().defaultModelId());
+        assertFalse(policy.opencode().disabled());
+        assertTrue(policy.opencode().enabledModels().isEmpty());
+    }
+
+    @Test
     void testReviewFeedbackMetricsResponse_shouldExposeComponents_whenBuilt() {
         final var score = new ReviewFeedbackMetricsResponse.Score(1, 2.0, 1.0, 3.0);
-        final var origin = new ReviewFeedbackMetricsResponse.Origin(10, 4, 8, 50.0, score, Map.of("a", 1L),
+        final var origin = new ReviewFeedbackMetricsResponse.Origin(10, score, Map.of("a", 1L),
                 Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                List.of(new ReviewFeedbackMetricsResponse.Week("w", 5, 2, 40.0)));
-        final var authors = new ReviewFeedbackMetricsResponse.Authors(9, 8, 4, 50.0, 3, 2,
-                List.of(new ReviewFeedbackMetricsResponse.CommentWeek("w", 9)), origin);
+                List.of(new ReviewFeedbackMetricsResponse.Week("w", 5, Map.of("applied", 2L))));
+        final var authors = new ReviewFeedbackMetricsResponse.Authors(0, 0, 0, null, 0, 0, List.of(), origin);
         final var response = new ReviewFeedbackMetricsResponse(1, 2, origin, origin,
                 new ReviewFeedbackMetricsResponse.Authorship("bot", authors, authors),
-                new ReviewFeedbackMetricsResponse.PersonaSplit(origin, origin), null, null, null, null);
+                new ReviewFeedbackMetricsResponse.PersonaSplit(origin, origin), null, null, null, null, Map.of(), Map.of());
 
         assertEquals(3.0, response.arnold().score().max());
         assertEquals("w", response.arnold().weekly().get(0).weekStart());
-        assertEquals(9, response.authorship().ai().weekly().get(0).total());
-        assertEquals(50.0, response.authorship().human().resolutionRate());
+        assertEquals(2L, response.authorship().ai().feedback().weekly().get(0).acceptance().get("applied"));
         assertEquals(1L, (response.personaSplit().general().acceptance()).get("a"));
     }
 
@@ -61,6 +100,8 @@ class AdminModelsCoverageTest {
 
         assertEquals(9, response.runs().postedFindings());
         assertNull(response.smartDiffs().averageDurationMs());
+        assertEquals(Map.of(), response.filterOptions());
+        assertEquals(Map.of(), response.usageProjectPaths());
         assertEquals("tests", response.engagement().areas().get(0).area());
         assertEquals(1, response.engagement().weekly().get(0).notUseful());
         assertEquals(5, response.groupRuns().postedFindings());

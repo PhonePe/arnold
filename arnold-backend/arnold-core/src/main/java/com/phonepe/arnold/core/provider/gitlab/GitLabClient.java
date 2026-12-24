@@ -16,6 +16,7 @@
 
 package com.phonepe.arnold.core.provider.gitlab;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.phonepe.arnold.core.model.vcs.PublishedComment;
 import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
 import com.phonepe.arnold.core.model.vcs.MergeRequestRole;
@@ -50,6 +51,10 @@ public interface GitLabClient {
     ChangeRequestRecord getMergeRequest(long projectId, long mergeRequestIid, String accessToken);
 
     boolean isProjectArchived(long projectId, String accessToken);
+
+    JsonNode project(long projectId, String accessToken);
+
+    JsonNode group(long groupId, String accessToken);
 
     List<ChangeRequestRecord> listMergeRequests(long providerUserId, MergeRequestRole role, String state,
                                                 Long updatedAfter, String accessToken);

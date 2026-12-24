@@ -112,11 +112,10 @@ export function computeSetupGuide({
   const options = Array.isArray(harnesses) ? harnesses : [];
   const copilot = setup.copilot || {};
   if (copilot.enabled) {
-    const alternative = options.some((option) => option.id !== 'copilot' && option.available);
     steps.push({
       id: 'copilot',
       title: 'Connect GitHub Copilot',
-      required: !alternative,
+      required: true,
       admin: false,
       done: Boolean(copilot.connected),
       username: copilot.username || null,
@@ -135,10 +134,9 @@ export function computeSetupGuide({
     });
   }
 
-  const sourceControl = steps[0];
   return {
     steps,
-    blocking: sourceControl.required && !sourceControl.done,
+    blocking: steps.some((step) => step.required && !step.done),
     pending: steps.some((step) => !step.done),
     reconnect,
     reconnectProviders: needsReconnect,

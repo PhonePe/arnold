@@ -104,6 +104,8 @@ Production namespaces must not use `nsup-period 0` (TTLs would never apply). App
 every `repositorySync.intervalSeconds` (default 300).
 
 - GitHub: all installations of the App (archived repositories skipped).
+- GitHub reviewer associations from `reviewed-by` onboarding results or submitted review webhooks survive later
+  syncs. A review request alone no longer qualifies the user once GitHub removes it.
 - GitLab: projects in `repositorySync.gitlabGroups`, else projects the service token is a member of.
 - Imports go through `VersionControlSyncService` (same path as webhooks). Stored open requests missing from the list
   are re-fetched (up to `maxReconcilePerRun`, default 200) to record merges and closes.
@@ -111,6 +113,24 @@ every `repositorySync.intervalSeconds` (default 300).
 
 Endpoints: `GET /repository-syncs/v1/status`, `GET|POST /admin/v1/repository-sync` (superadmin). Env:
 `ARNOLD_REPOSITORY_SYNC_ENABLED`, `ARNOLD_REPOSITORY_SYNC_INTERVAL_SECONDS`, `ARNOLD_GITLAB_SYNC_GROUPS`.
+
+### Historical forge catalog migration
+
+Deploy the additive catalog storage and live observation code to **all** MR writers first. Then set
+`ARNOLD_FORGE_CATALOG_BACKFILL_ENABLED=true` (`forgeCatalogBackfillEnabled` in core configuration, default `false`)
+on at least one backend replica. The elected worker scans the local Aerospike change-request set, including closed
+and merged changes, without importing MRs or sending notifications. Cluster control record
+`migration:forge-catalog-backfill-v1` holds the next partition; value `4096` means the local scan finished. A restart
+resumes at the last durable checkpoint. The flag can be disabled afterwards. Enrichment runs independently of the flag:
+local scan completion does not mean all current project/group relationships could be resolved. Without a GitLab
+service token, the scan looks up an Arnold user already associated with that MR and records only their ID as a hint
+for an authorized lookup. It does not search unrelated users or copy credentials.
+
+### Built-in personas
+
+At startup Arnold inserts the four bundled personas into Aerospike by ID (`netra`, `hayai`, `kozo`, `shinrai`).
+Existing records are never overwritten or republished. The catalog and analysis selection read only from Aerospike.
+Contributors can edit, publish and unpublish system personas, but cannot delete them.
 
 ### Plugins
 
@@ -128,6 +148,12 @@ Improve, Smart Diff and group review go through `RunnerDispatcher`. `runner.mode
 Deploy the backend before a runner that sends new callback fields: usage records reject unknown fields.
 
 ### Analysis
+
+Pipeline callers can use `GET /analyses/v1/{projectId}/{iid}/status` with a bearer key granted `runner_execute`.
+For GitHub, use the numeric repository ID and pull request number with `?provider=GITHUB`; the default is GitLab.
+The response includes `hasAnalysisRun`, Arnold review `state`, the last synced `headSha` (not necessarily the revision
+analyzed), and `outcome` (`NONE`, `RUNNING`, `SUCCEEDED`, `PARTIAL`, or `FAILED`). Untracked requests return `UNKNOWN`,
+no run, and a null head SHA. Check `outcome`, not `state`, to distinguish failures from successful runs.
 
 - **Single MR.** The Improve callback (`POST /analysis-callbacks/v1/persona-completed`) carries the run's findings with
   note id, revision, position and publication status. `findings` is optional for rolling upgrades.
@@ -147,9 +173,16 @@ Deploy the backend before a runner that sends new callback fields: usage records
   `ReviewFeedbackDocument` (id `projectId:mrId:noteId`), enriched via `ScmMetadataService`.
 - Notes written by Arnold end with a hidden `<!-- arnold -->` marker. `origin` is `arnold` when the feedback has an
   `analysis_run_id` or the note has the marker, otherwise `workflow`. Legacy documents without `origin` are classified
-  by `origin.keyword:arnold OR _exists_:analysisRunId`.
-- `GET /admin/v1/metrics/review-feedback` (superadmin, max 366 days): acceptance, score, breakdowns and weekly trends
-  per origin, a persona/general split, and AI vs human authorship over `arnold.comments`. Only merged MRs count.
+  by `origin.keyword:arnold OR _exists_:analysisRunId`. Older notes missing both fields are not attributed to
+  Arnold unless re-ingested with attribution.
+- `GET /admin/v1/metrics/review-feedback` (superadmin, max 366 days) defaults to `view=ALL`. Pass
+  `view=EFFECTIVENESS` for inline feedback by note date (`from` and `to` in epoch milliseconds). Exact-match
+  filters are `project`, `model`, `personaId`, `status`, `priority`, `commentType`, `category` and `hasSuggestion`.
+  Each facet is computed with the other selected filters applied. Comment resolution is measured separately over
+  published, resolvable comments on merged changes.
+- Pass `view=USAGE` for run and reviewer activity. `usageRepositoryId` filters single runs, Smart Diff and reviewer
+  focus; `usageStatus` filters single and group runs and Smart Diff. Set `includeUsageOptions=false` if the client
+  already has the project and status options for the same dates.
 - `GET /admin/v1/metrics/token-usage` (superadmin, max 90 days): per-flow and per-model token totals from the job
   ledger (`flowJobUsageSet`). `cacheReadTokens` is a subset of `inputTokens`.
 - `GET /personas/v1/{personaId}/metrics` and `/personas/v1/metrics/summary`: per-persona runs, findings and acceptance.
