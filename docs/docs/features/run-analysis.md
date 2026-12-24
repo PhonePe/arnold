@@ -68,7 +68,7 @@ POST /analyses/v1
   "rfcUrl": "https://docs.example.com/rfc/42",
   "jiraTickets": ["PROJ-123"],
   "reviewContext": "Focus on backwards compatibility of the public API.",
-  "reviewPersonaIds": ["netra", "hayai"],
+  "reviewPersonaIds": ["mamori", "hayai"],
   "execution": { "harness": "opencode", "model": "openai/gpt-4.1" }
 }
 ```

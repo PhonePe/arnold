@@ -25,7 +25,7 @@ import com.phonepe.arnold.core.model.events.FlowJobUsageReported;
 import com.phonepe.arnold.core.model.events.NotificationRequested;
 import com.phonepe.arnold.core.model.mergequeue.MergeRequestGroup;
 import com.phonepe.arnold.core.model.notification.NotificationType;
-import com.phonepe.arnold.core.model.vcs.VersionControlProviderType;
+import com.phonepe.arnold.core.model.vcs.ChangeRequestRecord;
 import com.phonepe.arnold.core.services.impl.ProjectionQueue;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeGroupAnalysisRunStore;
 import com.phonepe.arnold.core.storage.aerospike.AerospikeMergeRequestGroupStore;
@@ -49,6 +49,8 @@ public class GroupAnalysisService {
     private static final String POSTED = "posted";
     private static final String REVIEWED = "reviewed";
     private static final Set<String> ACTIVE = Set.of(QUEUED, "running");
+    // GitLab notes, GitHub review comments and GitHub conversation comments.
+    private static final List<String> COMMENT_ANCHORS = List.of("#note_", "#discussion_r", "#issuecomment-");
     private final AerospikeGroupAnalysisRunStore store;
     private final AerospikeMergeRequestGroupStore groups;
     private final ChangeRequestService changeRequests;
@@ -232,8 +234,9 @@ public class GroupAnalysisService {
 
     private GroupAnalysisResponse dispatch(final GroupAnalysisRun run) {
         try {
-            final var pipelineId = pipelines.submit(Map.of("WORKFLOW", "group_review", "ARNOLD_RUN_ID", run.id(),
-                    "EXECUTION_ID", run.result().executionId()));
+            final var variables = Map.of("WORKFLOW", "group_review", "ARNOLD_RUN_ID", run.id(),
+                    "EXECUTION_ID", run.result().executionId());
+            final var pipelineId = pipelines.submit(variables);
             final var updated = mutate(run.id(), current -> current.result().executionId().equals(run.result().executionId())
                     ? current.withResult(current.result().withPipelineId(pipelineId)) : current);
             return updated.result().withPipelineUrl(pipelines.jobUrl(pipelineId)).withInvokedBy(updated.invokedBy());
@@ -277,9 +280,15 @@ public class GroupAnalysisService {
 
     private List<Member> snapshot(final String userId, final MergeRequestGroup group) {
         require(group.mergeRequestIds().size() >= 2, ArnoldErrorCode.WRONG_INPUT_ERROR);
-        return group.mergeRequestIds().stream().map(id -> {
-            final var stored = changeRequests.record(id).orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
-            require(stored.provider() == VersionControlProviderType.GITLAB, ArnoldErrorCode.WRONG_INPUT_ERROR);
+        final var records = new LinkedHashMap<String, ChangeRequestRecord>();
+        group.mergeRequestIds().forEach(id -> records.put(id, changeRequests.record(id)
+                .orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build())));
+        // ponytail: one forge per group until the runner holds GitLab and GitHub credentials side by side.
+        require(records.values().stream().map(ChangeRequestRecord::provider).distinct().count() == 1,
+                ArnoldErrorCode.WRONG_INPUT_ERROR);
+        return records.entrySet().stream().map(entry -> {
+            final var id = entry.getKey();
+            final var stored = entry.getValue();
             final var mr = changeRequests.resolve(stored.provider(), stored.webUrl(), userId);
             require(id.equals(mr.id()) && "opened".equals(mr.state()), ArnoldErrorCode.CONFLICT_ERROR);
             final var projectId = Long.parseLong(mr.repositoryId());
@@ -338,7 +347,8 @@ public class GroupAnalysisService {
             final var member = members.get(finding.mergeRequestId());
             require(member != null && member.headSha().equals(finding.headSha()) && ids.add(finding.id())
                     && members.keySet().containsAll(finding.relatedMergeRequestIds()), ArnoldErrorCode.WRONG_INPUT_ERROR);
-            require(finding.commentUrl() == null || finding.commentUrl().startsWith(member.webUrl() + "#note_"),
+            require(finding.commentUrl() == null || COMMENT_ANCHORS.stream()
+                            .anyMatch(anchor -> finding.commentUrl().startsWith(member.webUrl() + anchor)),
                     ArnoldErrorCode.WRONG_INPUT_ERROR);
         }
     }

@@ -116,7 +116,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testFire_shouldReachMerged_whenAuthorDrivesFullHappyPath() {
-            final var runId = startAnalysis("netra", "vidya");
+            final var runId = startAnalysis("mamori", "vidya");
             assertEquals(ReviewState.ANALYSING, state());
             assertEquals(2, data().personaCount());
 
@@ -137,7 +137,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testFire_shouldLandInAnalysed_whenAnalysisFailed() {
-            final var runId = startAnalysis("netra");
+            final var runId = startAnalysis("mamori");
 
             // a failed run is still a COMPLETED event carrying a FAILED outcome — the machine treats it
             // as a normal arrival at ANALYSED; retry/alerting is handled outside.
@@ -151,7 +151,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testFire_shouldLandInAnalysed_whenAnalysisPartial() {
-            final var runId = startAnalysis("netra", "vidya");
+            final var runId = startAnalysis("mamori", "vidya");
 
             machine.fire(MR, TransitionEvent.of(ReviewEvent.ANALYSIS_COMPLETED,
                     new AnalysisCompleted(runId, 2, AnalysisOutcome.PARTIAL, "1/2 personas failed")));
@@ -166,10 +166,10 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testFire_shouldReturnToAnalysing_whenAuthorRerunsFromAnalysed() {
-            final var runId = startAnalysis("netra");
+            final var runId = startAnalysis("mamori");
             completeAnalysis(runId, 1);
 
-            machine.fire(MR, invoke("netra", "vidya"));
+            machine.fire(MR, invoke("mamori", "vidya"));
 
             assertEquals(ReviewState.ANALYSING, state());
             assertEquals(2, orchestrator.startCount.get());
@@ -177,28 +177,28 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testFire_shouldReturnToAnalysing_whenReviewerRerunsFromReviewReady() {
-            final var runId = startAnalysis("netra");
+            final var runId = startAnalysis("mamori");
             completeAnalysis(runId, 1);
             machine.fire(MR, TransitionEvent.of(ReviewEvent.MARK_REVIEW_READY));
 
-            machine.fire(MR, invoke("netra"));
+            machine.fire(MR, invoke("mamori"));
 
             assertEquals(ReviewState.ANALYSING, state());
         }
 
         @Test
         void testFire_shouldRejectRerun_whenCurrentRunStillInFlight() {
-            startAnalysis("netra");
+            startAnalysis("mamori");
 
-            assertThrows(GuardRejectedException.class, () -> machine.fire(MR, invoke("netra")));
+            assertThrows(GuardRejectedException.class, () -> machine.fire(MR, invoke("mamori")));
             assertEquals(1, orchestrator.startCount.get());
         }
 
         @Test
         void testFire_shouldSupersedeRun_whenCurrentRunAbandoned() {
-            orchestrator.abandoned.add(startAnalysis("netra"));
+            orchestrator.abandoned.add(startAnalysis("mamori"));
 
-            final var rerun = startAnalysis("netra");
+            final var rerun = startAnalysis("mamori");
 
             assertEquals(ReviewState.ANALYSING, state());
             assertEquals("run-2", rerun);
@@ -221,7 +221,7 @@ class ReviewStateMachineFactoryTest {
             assertEquals("REVIEW_READY", mapper.readTree(mapper.writeValueAsString(review)).get("state").asText());
             machine.initialize(review.id(), StateInfo.of(review.state(), review.data()));
 
-            machine.fire(review.id(), invoke("netra"));
+            machine.fire(review.id(), invoke("mamori"));
 
             assertEquals(ReviewState.ANALYSING, machine.currentState(review.id()).orElseThrow().state());
         }
@@ -253,7 +253,7 @@ class ReviewStateMachineFactoryTest {
             when(changes.synchronize(any(ChangeRequestRecord.class))).thenReturn(true);
             final var sync = new VersionControlSyncServiceImpl(changes, mock(AerospikeCommentStore.class),
                     new ProjectionQueue(mock(AerospikeProjectionEventStore.class)), machine);
-            completeAnalysis(startAnalysis("netra"), 1);
+            completeAnalysis(startAnalysis("mamori"), 1);
             machine.fire(MR, TransitionEvent.of(ReviewEvent.MARK_REVIEW_READY));
             final var previousData = data();
 
@@ -270,7 +270,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testTryFire_shouldClose_whenClosedWhileAnalysing() {
-            startAnalysis("netra");
+            startAnalysis("mamori");
 
             final var result = machine.tryFire(MR, TransitionEvent.of(ReviewEvent.CHANGE_CLOSED, new ChangeClosed("ci")));
 
@@ -286,7 +286,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testTryFire_shouldMerge_whenMergedDirectlyFromAnalysed() {
-            final var runId = startAnalysis("netra");
+            final var runId = startAnalysis("mamori");
             completeAnalysis(runId, 1);
 
             // merged upstream without going through REVIEW_READY — still authoritative
@@ -297,7 +297,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testTryFire_shouldIgnoreStaleCompletion_whenClosedDuringAnalysis() {
-            final var runId = startAnalysis("netra");
+            final var runId = startAnalysis("mamori");
             machine.tryFire(MR, TransitionEvent.of(ReviewEvent.CHANGE_CLOSED, new ChangeClosed("ci")));
 
             // the in-flight analysis finishes after the close; the late callback must be a no-op
@@ -310,7 +310,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testTryFire_shouldIgnoreClose_whenAlreadyMerged() {
-            final var runId = startAnalysis("netra");
+            final var runId = startAnalysis("mamori");
             completeAnalysis(runId, 1);
             machine.tryFire(MR, TransitionEvent.of(ReviewEvent.CHANGE_MERGED, new ChangeMerged("sha")));
 
@@ -339,7 +339,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testReopen_shouldRestoreReviewReady_whenClosedFromReviewReady() {
-            final var runId = startAnalysis("netra");
+            final var runId = startAnalysis("mamori");
             completeAnalysis(runId, 1);
             machine.fire(MR, TransitionEvent.of(ReviewEvent.MARK_REVIEW_READY));
             machine.tryFire(MR, TransitionEvent.of(ReviewEvent.CHANGE_CLOSED, new ChangeClosed("ci")));
@@ -353,7 +353,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testReopen_shouldRestoreCreated_whenClosedMidAnalysis() {
-            startAnalysis("netra");
+            startAnalysis("mamori");
             machine.tryFire(MR, TransitionEvent.of(ReviewEvent.CHANGE_CLOSED, new ChangeClosed("ci")));
 
             // analysis was abandoned on close, so reopen starts fresh from CREATED
@@ -364,11 +364,11 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testReopen_shouldAllowReanalysis_afterRestoringToCreated() {
-            startAnalysis("netra");
+            startAnalysis("mamori");
             machine.tryFire(MR, TransitionEvent.of(ReviewEvent.CHANGE_CLOSED, new ChangeClosed("ci")));
             machine.tryFire(MR, TransitionEvent.of(ReviewEvent.CHANGE_REOPENED, new ChangeReopened("dev")));
 
-            machine.fire(MR, invoke("netra"));
+            machine.fire(MR, invoke("mamori"));
 
             assertEquals(ReviewState.ANALYSING, state());
         }
@@ -379,7 +379,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testTryFire_shouldIgnore_whenCompletionCarriesStaleRunId() {
-            startAnalysis("netra");      // run-1 in flight
+            startAnalysis("mamori");      // run-1 in flight
 
             final var result = machine.tryFire(MR, TransitionEvent.of(ReviewEvent.ANALYSIS_COMPLETED,
                     new AnalysisCompleted("run-stale", 1, AnalysisOutcome.SUCCEEDED, null)));
@@ -390,7 +390,7 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testFire_shouldAdvance_whenCompletionMatchesCurrentRun() {
-            final var runId = startAnalysis("netra");
+            final var runId = startAnalysis("mamori");
             completeAnalysis(runId, 1);
             assertEquals(ReviewState.ANALYSED, state());
         }
@@ -408,12 +408,12 @@ class ReviewStateMachineFactoryTest {
 
         @Test
         void testFire_shouldThrow_whenReanalysisRequestedOnMergedTerminal() {
-            final var runId = startAnalysis("netra");
+            final var runId = startAnalysis("mamori");
             completeAnalysis(runId, 1);
             machine.fire(MR, TransitionEvent.of(ReviewEvent.MARK_REVIEW_READY));
             machine.tryFire(MR, TransitionEvent.of(ReviewEvent.CHANGE_MERGED, new ChangeMerged("sha")));
 
-            assertThrows(IllegalTransitionException.class, () -> machine.fire(MR, invoke("netra")));
+            assertThrows(IllegalTransitionException.class, () -> machine.fire(MR, invoke("mamori")));
         }
     }
 

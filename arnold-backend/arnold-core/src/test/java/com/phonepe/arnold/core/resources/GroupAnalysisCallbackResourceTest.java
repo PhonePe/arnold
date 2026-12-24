@@ -17,6 +17,9 @@
 package com.phonepe.arnold.core.resources;
 
 import com.phonepe.arnold.core.services.GroupAnalysisService;
+import com.phonepe.arnold.core.provider.github.GitHubIntegration;
+import com.phonepe.arnold.core.exception.ArnoldError;
+import com.phonepe.arnold.models.analysis.GroupAnalysisResponse;
 import io.dropwizard.testing.junit5.DropwizardExtensionsSupport;
 import io.dropwizard.testing.junit5.ResourceExtension;
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature;
@@ -30,15 +33,18 @@ import javax.ws.rs.container.ContainerRequestContext;
 import javax.ws.rs.container.ContainerRequestFilter;
 import javax.ws.rs.core.SecurityContext;
 import java.security.Principal;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(DropwizardExtensionsSupport.class)
 class GroupAnalysisCallbackResourceTest {
     private static final GroupAnalysisService SERVICE = mock(GroupAnalysisService.class);
     private static final ResourceExtension RESOURCES = ResourceExtension.builder()
-            .addResource(new GroupAnalysisCallbackResource(SERVICE))
+            .addResource(new GroupAnalysisCallbackResource(SERVICE, mock(GitHubIntegration.class)))
             .addProvider(new TestSecurityContextFilter()).addProvider(RolesAllowedDynamicFeature.class).build();
 
     @Test
@@ -66,6 +72,28 @@ class GroupAnalysisCallbackResourceTest {
                 verify(SERVICE).update(eq("run"), any());
             }
         }
+    }
+
+    @Test
+    void onlyMintsTokensForGitHubRepositoriesInTheExecutionManifest() {
+        final var service = mock(GroupAnalysisService.class);
+        final var github = mock(GitHubIntegration.class);
+        final var member = new GroupAnalysisResponse.Member("github:42:1", 42, 1, "team/repo",
+                null, null, null, null, null, null, null, null);
+        final var run = mock(GroupAnalysisResponse.class);
+        when(run.members()).thenReturn(List.of(member));
+        when(service.manifest("run", "execution"))
+                .thenReturn(new GroupAnalysisResponse.Manifest(run, null, List.of(), false, Map.of()));
+        final var resource = new GroupAnalysisCallbackResource(service, github);
+        assertThrows(ArnoldError.class, () -> resource.githubToken("run", "execution", 43));
+        verifyNoInteractions(github);
+
+        when(github.installationToken("team/repo", 42)).thenReturn("test-token");
+        try (final var response = resource.githubToken("run", "execution", 42)) {
+            assertEquals(200, response.getStatus());
+            assertEquals("no-store", response.getHeaderString("Cache-Control"));
+        }
+        verify(github).installationToken("team/repo", 42);
     }
 
     @Priority(Priorities.AUTHENTICATION)

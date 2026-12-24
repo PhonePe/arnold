@@ -16,6 +16,9 @@
 
 package com.phonepe.arnold.core.resources;
 
+import com.phonepe.arnold.core.exception.ArnoldError;
+import com.phonepe.arnold.core.exception.ArnoldErrorCode;
+import com.phonepe.arnold.core.provider.github.GitHubIntegration;
 import com.phonepe.arnold.core.services.GroupAnalysisService;
 import com.phonepe.arnold.models.ArnoldResponse;
 import com.phonepe.arnold.models.analysis.GroupAnalysisResponse;
@@ -24,9 +27,11 @@ import lombok.AllArgsConstructor;
 import javax.annotation.security.RolesAllowed;
 import javax.inject.Inject;
 import javax.validation.Valid;
+import javax.validation.constraints.Min;
 import javax.validation.constraints.NotBlank;
 import javax.ws.rs.*;
 import javax.ws.rs.core.MediaType;
+import javax.ws.rs.core.Response;
 
 @Path("/group-analysis-callbacks/v1/{runId}")
 @Produces(MediaType.APPLICATION_JSON)
@@ -34,12 +39,26 @@ import javax.ws.rs.core.MediaType;
 @AllArgsConstructor(onConstructor_ = @Inject)
 public class GroupAnalysisCallbackResource {
     private final GroupAnalysisService service;
+    private final GitHubIntegration github;
 
     @GET
     @RolesAllowed("analysis_callback_write")
     public ArnoldResponse<GroupAnalysisResponse.Manifest> manifest(@PathParam("runId") final String runId,
             @NotBlank @QueryParam("executionId") final String executionId) {
         return ArnoldResponse.ok(service.manifest(runId, executionId));
+    }
+
+    @GET
+    @Path("/github-token")
+    @RolesAllowed("analysis_callback_write")
+    public Response githubToken(@PathParam("runId") final String runId,
+                                @NotBlank @QueryParam("executionId") final String executionId,
+                                @Min(1) @QueryParam("repositoryId") final long repositoryId) {
+        final var member = service.manifest(runId, executionId).run().members().stream()
+                .filter(row -> row.projectId() == repositoryId && row.mergeRequestId().startsWith("github:"))
+                .findFirst().orElseThrow(() -> ArnoldError.raise(ArnoldErrorCode.NOT_FOUND_ERROR).build());
+        final var token = github.installationToken(member.repositoryPath(), repositoryId);
+        return Response.ok(ArnoldResponse.ok(token)).header("Cache-Control", "no-store").build();
     }
 
     @GET

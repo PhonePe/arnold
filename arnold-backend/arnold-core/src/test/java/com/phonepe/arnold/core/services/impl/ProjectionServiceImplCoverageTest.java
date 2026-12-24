@@ -209,7 +209,7 @@ class ProjectionServiceImplCoverageTest {
         when(comment.id()).thenReturn("c1");
         when(comment.changeRequestId()).thenReturn(MR_ID);
         when(comment.authorId()).thenReturn(7L);
-        when(comment.persona()).thenReturn(new PersonaAttribution("run-1", "netra", 3));
+        when(comment.persona()).thenReturn(new PersonaAttribution("run-1", "mamori", 3));
         when(comments.get("c1")).thenReturn(Optional.of(comment));
         final var mr = mergeRequest(1, 2);
         when(mergeRequests.get(MR_ID)).thenReturn(Optional.of(mr));
@@ -221,7 +221,7 @@ class ProjectionServiceImplCoverageTest {
         verify(es).save(eq(SearchIndexReferences.COMMENTS), eq("c1"), captor.capture());
         assertEquals(7L, captor.getValue().mergeRequestAuthorId());
         assertTrue(captor.getValue().byMergeRequestAuthor());
-        assertEquals("netra", captor.getValue().personaId());
+        assertEquals("mamori", captor.getValue().personaId());
         assertEquals(3L, captor.getValue().personaVersion());
     }
 

@@ -59,6 +59,10 @@ public record AerospikeStorageConfiguration(
         @NotNull
         @NotEmpty NamespaceSet groupAnalysisRunSet,
         NamespaceSet runnerJobSet,
+        NamespaceSet forgeProjectSet,
+        NamespaceSet forgeGroupSet,
+        NamespaceSet copilotCredentialSet,
+        NamespaceSet copilotExecutionGrantSet,
         @NotNull
         @NotEmpty NamespaceSet flowJobUsageSet
 ) {
@@ -67,5 +71,25 @@ public record AerospikeStorageConfiguration(
      */
     public NamespaceSet runnerJobSetOrDefault() {
         return runnerJobSet != null ? runnerJobSet : new NamespaceSet(reviewSet.namespace(), "arnold-runner-job-v1");
+    }
+
+    public NamespaceSet forgeProjectSetOrDefault() {
+        return forgeProjectSet != null ? forgeProjectSet
+                : new NamespaceSet(changeRequestSet.namespace(), "arnold-forge-project-v1");
+    }
+
+    public NamespaceSet forgeGroupSetOrDefault() {
+        return forgeGroupSet != null ? forgeGroupSet
+                : new NamespaceSet(changeRequestSet.namespace(), "arnold-forge-group-v1");
+    }
+
+    public NamespaceSet copilotCredentialSetOrDefault(final String legacySetName) {
+        return copilotCredentialSet != null ? copilotCredentialSet
+                : new NamespaceSet(oauthStateSet.namespace(), legacySetName);
+    }
+
+    public NamespaceSet copilotExecutionGrantSetOrDefault(final String legacySetName) {
+        return copilotExecutionGrantSet != null ? copilotExecutionGrantSet
+                : new NamespaceSet(oauthStateSet.namespace(), legacySetName + "-executions");
     }
 }

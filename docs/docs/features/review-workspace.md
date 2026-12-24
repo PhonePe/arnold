@@ -52,7 +52,7 @@ Everything is performed on the forge as you, through your connected account.
 
 Findings posted by an analysis run appear as normal threads, with extra context:
 
-- **Persona badge**: *Raised by the Netra review persona (v3)* when a [persona](personas.md) produced it.
+- **Persona badge**: *Raised by the Mamori review persona (v3)* when a [persona](personas.md) produced it.
 - **Priority**: low / medium / high.
 - **Suggested change**: the exact lines to replace, shown as a before/after diff. On GitLab, **Apply suggestion**
   commits it to the source branch. (On GitHub, use GitHub's *Commit suggestion*.)

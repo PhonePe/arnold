@@ -63,9 +63,8 @@ public class CopilotConnectionService {
         this.github = github;
         this.clock = clock;
         this.cipher = config.isEnabled() ? new CopilotTokenCipher(config.getEncryptionKey()) : null;
-        if (config.isEnabled() && (config.getClientId() == null || config.getClientId().isBlank()
-                || config.getCredentialSet() == null || config.getCredentialSet().isBlank())) {
-            throw new IllegalArgumentException("Copilot clientId and credentialSet are required");
+        if (config.isEnabled() && (config.getClientId() == null || config.getClientId().isBlank())) {
+            throw new IllegalArgumentException("Copilot clientId is required");
         }
     }
 

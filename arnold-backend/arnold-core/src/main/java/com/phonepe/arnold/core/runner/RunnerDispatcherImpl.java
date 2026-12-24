@@ -80,6 +80,9 @@ public class RunnerDispatcherImpl implements RunnerDispatcher {
             return;
         }
         final var url = variables.getOrDefault("MR_LINK", variables.get("MR_URL"));
+        if (url == null) {
+            return;
+        }
         try {
             github.installationTokenForPullRequest(url).ifPresent(token -> variables.put(SCM_GITHUB_TOKEN, token));
         } catch (RuntimeException failure) {

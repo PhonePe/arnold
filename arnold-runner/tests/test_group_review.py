@@ -36,6 +36,12 @@ def members():
                  headSha=str(i) * 40) for i in (1, 2)]
 
 
+def github_members():
+    return [dict(member, mergeRequestId=f"github:{index}:{index}", projectId=index, iid=index,
+                 webUrl=f"https://github.com/acme/repo{index}/pull/{index}")
+            for index, member in enumerate(members(), start=1)]
+
+
 def changes():
     return {member["mergeRequestId"]: [dict(new_path="api.py", old_path="api.py", status="M",
                                          diff="@@ -1,2 +1,2 @@\n-old\n+new\n context\n")]
@@ -79,7 +85,7 @@ def test_freshness_checks_all_diff_revisions_and_not_only_head():
     mr = SimpleNamespace(state="opened", target_branch="main", diff_refs=dict(
         base_sha="changed", start_sha=member["startSha"], head_sha=member["headSha"]))
     with patch.object(group, "member_mr", return_value=mr), pytest.raises(group.StaleRun):
-        group.ensure_fresh([member], "token")
+        group.ensure_fresh([member], "token", Mock())
 
 
 def callback():
@@ -106,6 +112,16 @@ def test_failed_member_withholds_publication_and_cleans_workspace():
     assert not roots[0].exists()
     assert cb.update.call_args.args[0] == "failed"
     assert cb.update.call_args.args[1]["gitlab:2:1"] == "failed"
+
+
+def test_missing_gitlab_credential_reports_failure_to_arnold(monkeypatch):
+    monkeypatch.setenv("SCM_GITHUB_TOKEN", "github-only")
+    cb = callback()
+    with pytest.raises(group.MissingCredentials):
+        group_main.execute(cb, None)
+    assert cb.update.call_args.args[0] == "failed"
+    assert "GITLAB_ACCESS_TOKEN" in cb.update.call_args.args[3]
+    cb.github_token.assert_not_called()
 
 
 def test_repeated_worker_claim_failure_never_starts_work():
@@ -158,6 +174,84 @@ def test_publication_routes_primary_mr_and_reconciles_existing_marker():
     assert payload["position"]["head_sha"] == "2" * 40
     assert [finding["publicationStatus"] for finding in findings] == ["posted", "posted"]
     assert findings[0]["commentUrl"].endswith("#note_7")
+
+
+def test_github_publication_records_the_forge_comment_url():
+    gh_members = github_members()
+    gh_changes = {member["mergeRequestId"]: changes()[f"gitlab:{member['projectId']}:1"] for member in gh_members}
+    findings = group.normalize_findings([raw("github:1:1"), raw("github:2:2")], gh_members, gh_changes, "run")
+    review_url = "https://github.com/acme/repo1/pull/1#discussion_r11"
+    existing_url = "https://github.com/acme/repo2/pull/2#issuecomment-22"
+    mrs = {member["mergeRequestId"]: Mock() for member in gh_members}
+    mrs["github:1:1"].discussions.list.return_value = []
+    mrs["github:1:1"].discussions.create.return_value.attributes = {"notes": [{"id": 11, "web_url": review_url}]}
+    mrs["github:2:2"].discussions.list.return_value = [SimpleNamespace(id="issue:22", attributes={
+        "notes": [{"id": 22, "body": findings[1]["body"], "web_url": existing_url}]})]
+    with patch.object(group, "ensure_fresh", return_value=mrs):
+        group.publish(findings, gh_members, "token", callback(), {})
+    assert [finding["commentUrl"] for finding in findings] == [review_url, existing_url]
+    mrs["github:2:2"].discussions.create.assert_not_called()
+
+
+def test_comment_url_ignores_links_outside_the_member():
+    member = github_members()[0]
+    assert group.comment_url(member, 5, "https://github.com/evil/repo/pull/1#discussion_r5") == member["webUrl"] + "#note_5"
+    assert group.comment_url(members()[0], 5) == members()[0]["webUrl"] + "#note_5"
+
+
+def test_member_credentials_expose_the_repository_token_and_restore_the_job_token(monkeypatch):
+    monkeypatch.setenv("SCM_GITHUB_TOKEN", "ghs_job")
+    cb = Mock()
+    cb.github_token.side_effect = ("ghs_repo1", "ghs_repo2", "ghs_refreshed")
+    gh_member, other = github_members()
+    with group.member_credentials(gh_member, "gitlab-token", cb):
+        assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_repo1"
+    assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_job"
+    with group.member_credentials(other, "gitlab-token", cb):
+        assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_repo2"
+    monkeypatch.delenv("SCM_GITHUB_TOKEN")
+    with group.member_credentials(gh_member, "gitlab-token", cb):
+        assert group.os.environ["SCM_GITHUB_TOKEN"] == "ghs_refreshed"
+    assert "SCM_GITHUB_TOKEN" not in group.os.environ
+
+
+def test_member_credentials_do_not_fall_back_to_gitlab_for_github(monkeypatch):
+    monkeypatch.setenv("SCM_GITHUB_TOKEN", "wrong-repository")
+    cb = Mock()
+    cb.github_token.return_value = None
+    with pytest.raises(group.MissingCredentials), group.member_credentials(github_members()[0], "gitlab", cb):
+        pytest.fail("No token was issued for this repository")
+
+
+def test_member_credentials_reject_mismatched_forge_before_releasing_any_token():
+    member = {**github_members()[0], "webUrl": "https://gitlab.example/team/repo"}
+    cb = Mock()
+    with pytest.raises(ValueError, match="forge or URL"), group.member_credentials(member, "gitlab", cb):
+        pytest.fail("The member URL does not match its forge")
+    cb.github_token.assert_not_called()
+
+
+def test_member_mr_connects_with_the_member_repository_token(monkeypatch):
+    monkeypatch.delenv("SCM_GITHUB_TOKEN", raising=False)
+    cb = Mock()
+    cb.github_token.return_value = "ghs_repo1"
+    seen = {}
+
+    def connect(url, private_token=None, timeout=None):
+        seen["token"] = group.scm.github_token(private_token)
+        client = Mock()
+        client.projects.get.return_value.mergerequests.get.return_value = "pr"
+        return client
+
+    with patch.object(group.scm, "connect", side_effect=connect):
+        assert group.member_mr(github_members()[0], None, cb) == "pr"
+    assert seen["token"] == "ghs_repo1"
+
+
+def test_member_context_uses_forge_reference_style():
+    gh_member, other = github_members()
+    assert "MR=#2" in build_group_member_context([gh_member, other], gh_member)
+    assert "MR=!1" in build_group_member_context(members(), members()[1])
 
 
 def test_uncertain_publication_is_not_blindly_repeated():

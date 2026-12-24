@@ -30,9 +30,9 @@ import javax.inject.Singleton;
 @Singleton
 public class AerospikeForgeGroupStore extends AerospikeStore<ForgeGroup> {
     @Inject
-    public AerospikeForgeGroupStore(IAerospikeClient client, @AerospikeSets.ChangeRequest NamespaceSet changes,
+    public AerospikeForgeGroupStore(IAerospikeClient client, @AerospikeSets.ForgeGroup NamespaceSet set,
                                     ObjectMapper mapper) {
-        super(client, new NamespaceSet(changes.namespace(), "arnold-forge-group-v1"), mapper,
+        super(client, set, mapper,
                 ForgeGroup.class, new DefaultErrorHandler<>(), INDEX_DISABLED_STORE_SETTING);
         createPolicy.recordExistsAction = RecordExistsAction.REPLACE;
     }

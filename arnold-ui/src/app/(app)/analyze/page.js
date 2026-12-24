@@ -135,6 +135,8 @@ function AnalyzeContent() {
   const [url, setUrl] = useState(() => searchParams.get('url') || '');
   const [mergeRequest, setMergeRequest] = useState(null);
   const selectedTarget = scope === 'group' ? group : mergeRequest;
+  // The backend analyses a group on one forge at a time.
+  const unsupportedGroup = scope === 'group' && new Set(group?.members.map((member) => member.mergeRequest.provider)).size > 1;
   const targetId = selectedTarget?.id;
   const closedState = scope === 'single' && ['closed', 'merged'].includes(mergeRequest?.state?.toLowerCase()) ? mergeRequest.state.toLowerCase() : null;
   const [runId, setRunId] = useState(initialRunId);
@@ -265,23 +267,20 @@ function AnalyzeContent() {
   useEffect(() => {
     if (scope !== 'group') return undefined;
     const controller = new AbortController();
-    if (initialGroupId && groups?.every((item) => item.id !== initialGroupId)) {
-      fetchMergeRequestGroup(initialGroupId, { signal: controller.signal }).then((group) => {
-        setGroups((current) => {
-          const next = current ? [...current] : [];
-          if (!next.some((item) => item.id === group.id)) next.push(group);
-          return next;
-        });
-        setGroupError(null);
-      }).catch((nextError) => !controller.signal.aborted && setGroupError(nextError));
-      return () => controller.abort();
-    }
-    fetchMergeRequestGroups({ signal: controller.signal }).then((result) => {
+    const { signal } = controller;
+    (async () => {
+      const result = await fetchMergeRequestGroups({ signal });
+      if (signal.aborted) return;
       setGroups(result.groups);
       setGroupError(null);
-    }).catch((nextError) => !controller.signal.aborted && setGroupError(nextError));
+      // A deep-linked group may not be in the caller's own list (e.g. shared with them).
+      if (initialGroupId && !result.groups.some((item) => item.id === initialGroupId)) {
+        const linked = await fetchMergeRequestGroup(initialGroupId, { signal });
+        if (!signal.aborted) setGroups((current) => current.some((item) => item.id === linked.id) ? current : [...current, linked]);
+      }
+    })().catch((nextError) => !signal.aborted && setGroupError(nextError));
     return () => controller.abort();
-  }, [scope, initialGroupId, groups]);
+  }, [scope, initialGroupId]);
 
   useEffect(() => {
     if (runId) return undefined;
@@ -450,7 +449,7 @@ function AnalyzeContent() {
   }
 
   async function start() {
-    if (!executionReady || closedState) return;
+    if (!executionReady || closedState || unsupportedGroup) return;
     setStatus('starting');
     setError(null);
     try {
@@ -672,7 +671,7 @@ function AnalyzeContent() {
             </div>
             {scope === 'group' ? <div className="grid gap-3">
               {!groups && !groupError ? <LoadingState label="Loading review groups" /> : null}
-              {groupError ? <ErrorState title="Could not load review groups" error={groupError} /> : null}
+              {groupError ? <ErrorState title={groups ? 'Could not open linked group' : 'Could not load review groups'} error={groupError} /> : null}
               {groups ? <select aria-label="Review group" className="h-10 border border-border-2 bg-surface-2 px-3 text-sm text-fg" value={groupId} onChange={(event) => { setGroupId(event.target.value); setReusedRunId(null); }}><option value="">Select a group</option>{groups.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.members.length} MRs</option>)}</select> : null}
               {groups?.length === 0 ? <p className="text-sm text-muted">No review groups yet. Create one below.</p> : null}
               {groups ? composerOpen ? <GroupComposer onClose={() => setComposerOpen(false)} onCreated={(result) => {
@@ -842,7 +841,8 @@ function AnalyzeContent() {
             {stepKey !== 'summary' ? <Button onClick={() => goToStep(currentStep + 1)} disabled={currentStep === 1 && !selectedTarget}>Next<ArrowRight className="h-4 w-4" aria-hidden="true" /></Button> : (
               <div className="flex items-center gap-2">
                 <Button variant="ghost" onClick={() => router.push('/queue')}>Cancel</Button>
-                <Button size="lg" onClick={start} disabled={!executionReady || !selectedTarget || Boolean(closedState) || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
+                {unsupportedGroup ? <p className="font-mono text-xs text-bad">Group analysis needs every member on the same forge. Keep only GitLab merge requests or only GitHub pull requests in this group.</p> : null}
+                <Button size="lg" onClick={start} disabled={!executionReady || !selectedTarget || Boolean(closedState) || unsupportedGroup || (scope === 'group' && group.members.length < 2) || status === 'starting'}>{status === 'starting' ? 'Starting analysis…' : 'Analyse'}</Button>
               </div>
             )}
           </div>

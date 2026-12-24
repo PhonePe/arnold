@@ -22,6 +22,7 @@ import {
   mapDashboardResponse,
   mapDiscussionResponse,
   mapEnrichedQueueResponse,
+  mapMergeRequestGroupResponse,
   mapMergeRequestGroupCollectionResponse,
   mapMergeRequestResponse,
   mapMergeRequestReviewResponse,

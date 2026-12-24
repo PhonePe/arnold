@@ -101,7 +101,8 @@ def test_inline_discussion_posts_review_comment_and_returns_note_id():
         ("GET", "/repositories/42"): (200, {"id": 42, "full_name": "acme/api"}),
         ("GET", "/repos/acme/api/pulls/7"): (200, PULL),
         ("POST", "/repos/acme/api/pulls/7/comments"): (201, {"id": 99, "path": "a.py", "line": 3, "side": "RIGHT",
-                                                            "body": "x", "user": {"id": 1, "login": "bot"}}),
+                                                            "body": "x", "user": {"id": 1, "login": "bot"},
+                                                            "html_url": "https://github.com/acme/api/pull/7#discussion_r99"}),
     })
     mr = gl.projects.get(42).mergerequests.get(7)
 
@@ -109,6 +110,7 @@ def test_inline_discussion_posts_review_comment_and_returns_note_id():
         "head_sha": "head", "old_path": "a.py", "new_path": "a.py", "new_line": 3}})
 
     assert discussion.attributes["notes"][0]["id"] == 99
+    assert discussion.attributes["notes"][0]["web_url"] == "https://github.com/acme/api/pull/7#discussion_r99"
     assert session.calls[-1][2] == {"body": "x", "commit_id": "head", "path": "a.py", "line": 3, "side": "RIGHT"}
 
 
@@ -132,7 +134,8 @@ def test_discussions_group_replies_and_include_conversation_comments():
         ("GET", "/repos/acme/api/pulls/7/comments"): (200, [
             {"id": 1, "path": "a.py", "line": 3, "side": "RIGHT", "body": "root", "user": {"login": "bot"}},
             {"id": 2, "in_reply_to_id": 1, "path": "a.py", "line": 3, "body": "reply", "user": {"login": "dev"}}]),
-        ("GET", "/repos/acme/api/issues/7/comments"): (200, [{"id": 5, "body": "LGTM", "user": {"login": "dev"}}]),
+        ("GET", "/repos/acme/api/issues/7/comments"): (200, [{"id": 5, "body": "LGTM", "user": {"login": "dev"},
+                                                              "html_url": "https://github.com/acme/api/pull/7#issuecomment-5"}]),
     })
     discussions = gl.projects.get("acme/api").mergerequests.get(7).discussions.list(all=True)
 
@@ -141,6 +144,7 @@ def test_discussions_group_replies_and_include_conversation_comments():
     assert [n["body"] for n in notes] == ["root", "reply"]
     assert notes[0]["position"]["new_line"] == 3
     assert discussions[1].attributes["notes"][0]["position"] is None
+    assert discussions[1].attributes["notes"][0]["web_url"] == "https://github.com/acme/api/pull/7#issuecomment-5"
 
 
 def test_notes_support_ack_update_and_delete():

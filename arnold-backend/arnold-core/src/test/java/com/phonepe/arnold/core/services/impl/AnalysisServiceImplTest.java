@@ -244,7 +244,7 @@ class AnalysisServiceImplTest {
     @Test
     void testReviewPersonas_shouldServeRunSnapshot_whenRefsMatch() {
         final var runStore = mock(AerospikeAnalysisRunStore.class);
-        final var personas = List.of(new ReviewPersonaSnapshot("netra", "Netra", "Check security.", 3),
+        final var personas = List.of(new ReviewPersonaSnapshot("mamori", "Mamori", "Check security.", 3),
                 new ReviewPersonaSnapshot("sai", "Sai", "Check bugs.", 1));
         when(runStore.get("run-1")).thenReturn(Optional.of(new AnalysisRun("run-1", "gitlab:42:12",
                 List.of("improve"), "owner", "running", Map.of(), null, null, personas, null, 1L, 2L)));
@@ -252,11 +252,11 @@ class AnalysisServiceImplTest {
                 List.of("improve"), "owner", "completed", Map.of(), null, null, personas, null, 1L, 2L)));
         final var service = service(runStore);
 
-        assertEquals(List.of(new ReviewPersonaDefinition("netra", "Netra", "Check security.", 3),
+        assertEquals(List.of(new ReviewPersonaDefinition("mamori", "Mamori", "Check security.", 3),
                 new ReviewPersonaDefinition("sai", "Sai", "Check bugs.", 1)), service.reviewPersonas("run-1",
-                "netra@3,sai@1"));
+                "mamori@3,sai@1"));
         assertEquals(2, service.reviewPersonas("run-1", null).size());
-        assertThrows(ArnoldError.class, () -> service.reviewPersonas("run-1", "netra@2,sai@1"));
+        assertThrows(ArnoldError.class, () -> service.reviewPersonas("run-1", "mamori@2,sai@1"));
         assertThrows(ArnoldError.class, () -> service.reviewPersonas("run-2", null));
     }
 }
